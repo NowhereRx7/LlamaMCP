@@ -9,7 +9,7 @@ public interface IProgressLogger
     Task LogAsync(string message);
 }
 
-/// <summary>Appends timestamped lines to a log file (default: <c>LLAMA_LOG_PATH</c>).</summary>
+/// <summary>Appends timestamped lines to the configured log file (<see cref="ServerConfig.LogPath"/>).</summary>
 public sealed class FileProgressLogger : IProgressLogger
 {
     private readonly string _path;

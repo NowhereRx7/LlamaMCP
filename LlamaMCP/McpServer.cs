@@ -22,11 +22,11 @@ public sealed class McpServer : IDisposable
     public const string ToolName = "consult_deep_reasoner";
     public const string JsonRpcVersion = "2.0";
 
-    /// <summary>Tool error text when the health pre-check cannot reach s-r815.</summary>
-    public const string OfflineMessage = "s-r815 deep reasoner is currently offline. Proceed locally without waiting for it.";
+    /// <summary>Tool error text when the health pre-check cannot reach the llama-server.</summary>
+    public const string OfflineMessage = "llama-server deep reasoner is currently offline. Proceed locally without waiting for it.";
 
     /// <summary>Tool error text when the health pre-check receives HTTP 503.</summary>
-    public const string LoadingMessage = "s-r815 is currently loading the model into RAM. Try again shortly or proceed locally.";
+    public const string LoadingMessage = "llama-server is currently loading the model into RAM. Try again shortly or proceed locally.";
 
     private static readonly TimeSpan HealthTimeout = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan SlotsPollInterval = TimeSpan.FromSeconds(3);
@@ -130,9 +130,9 @@ public sealed class McpServer : IDisposable
         ["tools"] = new JsonArray(new JsonObject
         {
             ["name"] = ToolName,
-            ["description"] = "Delegates a complex architectural question, root-cause analysis, or code review to DeepSeek on s-r815. " +
+            ["description"] = "Delegates a complex architectural question, root-cause analysis, or code review to the remote llama-server deep reasoner. " +
                               "Remind the caller to pass all relevant file snippets, diffs, and constraints explicitly in context " +
-                              "since s-r815 has no filesystem access.",
+                              "since the remote server has no filesystem access.",
             ["inputSchema"] = new JsonObject
             {
                 ["type"] = "object",
@@ -223,7 +223,7 @@ public sealed class McpServer : IDisposable
         }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
         {
-            await WriteAsync(ToolResult(id, $"s-r815 completion failed: {ex.Message}", isError: true)).ConfigureAwait(false);
+            await WriteAsync(ToolResult(id, $"llama-server completion failed: {ex.Message}", isError: true)).ConfigureAwait(false);
         }
         finally
         {
@@ -240,7 +240,7 @@ public sealed class McpServer : IDisposable
     }
 
     /// <summary>
-    /// GET {LLAMA_BASE_URL}/health with a ~3s timeout.
+    /// GET {BaseUrl}/health with a ~3s timeout.
     /// Returns the MCP error text to surface, or null when healthy.
     /// </summary>
     private async Task<string?> CheckHealthAsync()
@@ -263,7 +263,7 @@ public sealed class McpServer : IDisposable
         }
     }
 
-    /// <summary>Polls GET {LLAMA_BASE_URL}/slots every 3 seconds until the completion finishes.</summary>
+    /// <summary>Polls GET {BaseUrl}/slots every 3 seconds until the completion finishes.</summary>
     private async Task PollSlotsAsync(CancellationToken cancellationToken)
     {
         while (!cancellationToken.IsCancellationRequested)
@@ -335,7 +335,7 @@ public sealed class McpServer : IDisposable
     }
 
     /// <summary>
-    /// Streams POST {LLAMA_BASE_URL}/v1/chat/completions (stream: true SSE) and
+    /// Streams POST {BaseUrl}/v1/chat/completions (stream: true SSE) and
     /// assembles the reply, emitting MCP notifications/progress when requested.
     /// </summary>
     private async Task<string> CompleteStreamingAsync(

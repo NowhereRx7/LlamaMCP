@@ -8,11 +8,11 @@ It uses **no third-party NuGet packages** — just the BCL (`System.Text.Json`, 
 
 ## How it works
 
-1. **Health pre-check** — every `tools/call` first issues `GET {LLAMA_BASE_URL}/health` with a 3-second timeout.
-   - Unreachable or non-success status → returns `isError: true` immediately with: *"s-r815 deep reasoner is currently offline. Proceed locally without waiting for it."*
-   - HTTP `503` (model still loading) → returns `isError: true` with: *"s-r815 is currently loading the model into RAM. Try again shortly or proceed locally."*
-2. **Progress polling** — while the completion runs, `GET {LLAMA_BASE_URL}/slots` is polled every 3 seconds in the background; prefill/generation counts (`prefill: X/Y`, `generated: N tokens`) are appended to `status.log`, and MCP `notifications/progress` are emitted when the client supplies a `_meta.progressToken` (acts as a timeout keepalive for long generations).
-3. **Streaming completion** — `POST {LLAMA_BASE_URL}/v1/chat/completions` with `stream: true`; SSE `delta.content` chunks are assembled into the final tool result text.
+1. **Health pre-check** — every `tools/call` first issues `GET {BaseUrl}/health` with a 3-second timeout.
+   - Unreachable or non-success status → returns `isError: true` immediately with: *"llama-server deep reasoner is currently offline. Proceed locally without waiting for it."*
+   - HTTP `503` (model still loading) → returns `isError: true` with: *"llama-server is currently loading the model into RAM. Try again shortly or proceed locally."*
+2. **Progress polling** — while the completion runs, `GET {BaseUrl}/slots` is polled every 3 seconds in the background; prefill/generation counts (`prefill: X/Y`, `generated: N tokens`) are appended to `status.log`, and MCP `notifications/progress` are emitted when the client supplies a `_meta.progressToken` (acts as a timeout keepalive for long generations).
+3. **Streaming completion** — `POST {BaseUrl}/v1/chat/completions` with `stream: true`; SSE `delta.content` chunks are assembled into the final tool result text.
 
 ## Key features
 
@@ -38,15 +38,40 @@ dotnet publish E:\LlamaMCP\LlamaMCP\LlamaMCP.csproj -c Release -o E:\LlamaMCP\pu
 
 The published executable is `E:\LlamaMCP\publish\LlamaMCP.exe`.
 
-## Configuration (environment variables)
+## Configuration
 
-All settings come from environment variables (see `ServerConfig.cs`). Blank values fall back to the defaults:
+Settings load from a JSON file — **no environment variables**. By default `LlamaMCP.exe` reads `appsettings.json` from its own directory (`AppContext.BaseDirectory`). If that file is missing, built-in generic `llama-server` defaults are used, so the server still starts.
 
-| Variable | Default | Purpose |
+Sample `appsettings.json` (shipped in `E:\LlamaMCP\LlamaMCP\appsettings.json` and copied next to the published exe):
+
+```json
+{
+  "BaseUrl": "http://localhost:8080",
+  "Model": "default",
+  "LogPath": "status.log"
+}
+```
+
+| Setting | Default | Purpose |
 |---|---|---|
-| `LLAMA_BASE_URL` | `http://s-r815.otfs:11434` | Root URL of the llama-server / OpenAI-compatible API (trailing slash tolerated) |
-| `LLAMA_MODEL` | `deepseek-v4.1-flash` | Model name sent with every completion request |
-| `LLAMA_LOG_PATH` | `E:\LlamaMCP\publish\status.log` | File where timestamped prefill/generation progress lines are appended |
+| `BaseUrl` | `http://localhost:8080` | Root URL of the llama-server / OpenAI-compatible API (trailing slash tolerated) |
+| `Model` | `default` | Model name sent with every completion request |
+| `LogPath` | `status.log` (next to the exe) | File where timestamped prefill/generation progress lines are appended. Relative paths resolve against `AppContext.BaseDirectory`. |
+
+To point at a remote host, just edit `BaseUrl`/`Model` — e.g. `"BaseUrl": "http://my-server:8080"`, `"Model": "deepseek-v4.1-flash"`.
+
+### Custom config path
+
+Pass a config file on the command line instead of using the default:
+
+```powershell
+LlamaMCP.exe --config D:\custom\config.json
+LlamaMCP.exe -c D:\custom\config.json
+LlamaMCP.exe --config=D:\custom\config.json
+LlamaMCP.exe D:\custom\config.json   # positional also works
+```
+
+If an explicitly requested config file is missing or unparseable, `LlamaMCP` writes a clear error to stderr and exits with a non-zero code. Unknown CLI arguments are ignored so the stdio channel is never polluted.
 
 ## MCP client registration
 
@@ -65,6 +90,8 @@ Add to your Cline MCP settings (`cline_mcp_settings.json`):
   }
 }
 ```
+
+With a custom config file, set `"args": ["--config", "D:\\custom\\config.json"]`. With the default registration above, `LlamaMCP.exe` reads `E:\LlamaMCP\publish\appsettings.json` (shipped by `dotnet publish`).
 
 `timeout: 900` (seconds) accommodates long deep-reasoning generations; progress notifications keep the client alive meanwhile.
 
@@ -92,6 +119,7 @@ Delegates a complex architectural question, root-cause analysis, or code review 
 | File | Role |
 |---|---|
 | `Program.cs` | Entry point: wires config, logger, HTTP, stdio loop. |
-| `ServerConfig.cs` | Env-var configuration with defaults. |
+| `ServerConfig.cs` | JSON-file configuration (`appsettings.json` + CLI override) with generic llama-server defaults. |
+| `appsettings.json` | Shipped default settings; copied next to the published exe. |
 | `McpServer.cs` | JSON-RPC/MCP protocol handler and all HTTP interaction. |
-| `ProgressLogger.cs` | Appends timestamped progress lines to `LLAMA_LOG_PATH`. |
+| `ProgressLogger.cs` | Appends timestamped progress lines to the configured `LogPath`. |
