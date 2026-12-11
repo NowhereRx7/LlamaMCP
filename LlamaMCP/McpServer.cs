@@ -315,23 +315,50 @@ public sealed class McpServer : IDisposable
 
                 var processed = o["n_prompt_tokens_processed"]?.GetValue<int>();
                 var total = o["n_prompt_tokens"]?.GetValue<int>();
-                var decoded = o["n_decoded"]?.GetValue<int>();
+                var decoded = ExtractDecodedCount(o);
 
                 if (processed.HasValue && total.HasValue)
                 {
                     await _progress.LogAsync($"prefill: {processed}/{total}").ConfigureAwait(false);
                 }
 
-                if (decoded.HasValue)
-                {
-                    await _progress.LogAsync($"generated: {decoded} tokens").ConfigureAwait(false);
-                }
+                await _progress.LogAsync($"generated: {decoded} tokens").ConfigureAwait(false);
             }
         }
         catch (JsonException)
         {
             // Ignore unparseable slot payloads.
         }
+    }
+
+    /// <summary>
+    /// Extracts the generated-token count for a slot. Newer llama-server builds report it
+    /// inside the <c>next_token</c> array (<c>next_token[0].n_decoded</c>); older builds
+    /// expose a top-level <c>n_decoded</c>. Returns 0 when neither is present or numeric.
+    /// </summary>
+    private static int ExtractDecodedCount(JsonObject slot)
+    {
+        if (slot["next_token"] is JsonArray nextTokens
+            && nextTokens.Count > 0
+            && nextTokens[0] is JsonObject first
+            && TryGetInt(first["n_decoded"], out var nested))
+        {
+            return nested;
+        }
+
+        return TryGetInt(slot["n_decoded"], out var top) ? top : 0;
+    }
+
+    private static bool TryGetInt(JsonNode? node, out int value)
+    {
+        value = 0;
+        if (node is JsonValue v && v.TryGetValue(out int i))
+        {
+            value = i;
+            return true;
+        }
+
+        return false;
     }
 
     /// <summary>
