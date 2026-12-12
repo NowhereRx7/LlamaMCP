@@ -130,9 +130,7 @@ public sealed class McpServer : IDisposable
         ["tools"] = new JsonArray(new JsonObject
         {
             ["name"] = ToolName,
-            ["description"] = "Delegates a complex architectural question, root-cause analysis, or code review to the remote llama-server deep reasoner. " +
-                              "Remind the caller to pass all relevant file snippets, diffs, and constraints explicitly in context " +
-                              "since the remote server has no filesystem access.",
+            ["description"] = "Escalate a complex architectural design, tricky root-cause bug, or deep multi-file code review to the slower high-capacity frontier reasoning model on s-r815 (takes 1-5+ minutes; do NOT use for routine edits, syntax fixes, or simple lookups). Pass all relevant code snippets, diffs, logs, and constraints in context because the remote server has no filesystem access.",
             ["inputSchema"] = new JsonObject
             {
                 ["type"] = "object",
@@ -141,27 +139,30 @@ public sealed class McpServer : IDisposable
                     ["question"] = new JsonObject
                     {
                         ["type"] = "string",
-                        ["description"] = "Specific problem or design question to solve."
+                        ["description"] = "Specific architectural problem, debugging question, or review goal."
                     },
                     ["context"] = new JsonObject
                     {
                         ["type"] = "string",
-                        ["description"] = "Relevant code, logs, diffs, or constraints."
+                        ["description"] = "Self-contained relevant code snippets, diffs, error logs, and constraints."
                     },
                     ["enable_thinking"] = new JsonObject
                     {
                         ["type"] = "boolean",
+                        ["description"] = "Enable extended step-by-step reasoning (significantly slower; use only for hard logic/architecture problems). Default: false.",
                         ["default"] = false
                     },
                     ["max_tokens"] = new JsonObject
                     {
                         ["type"] = "integer",
+                        ["description"] = "Maximum output tokens (keep <= 2048 for fast turnarounds unless requesting a large design). Default: 2048.",
                         ["default"] = 2048
                     }
                 },
                 ["required"] = new JsonArray("question")
             }
         })
+
     };
 
     private static JsonNode ToolResult(JsonNode? id, string text, bool isError) => new JsonObject
