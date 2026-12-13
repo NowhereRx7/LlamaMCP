@@ -4,3 +4,4 @@ obj/
 publish/
 *.user
 *.log
+*.txt

@@ -1,0 +1,42 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector" Version="6.0.4" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\LlamaMCP\LlamaMCP.csproj" />
+  </ItemGroup>
+
+  <!--
+    The app project marks its appsettings.json as CopyToOutputDirectory, and the
+    default globbing also picks it up as Content/None. That file would land in
+    the test output directory and be discovered by ServerConfig's
+    "config file next to the executable" lookup, breaking the defaults test.
+    Strip it from the copy pipeline as soon as globbing/resolution finishes,
+    and again right before files are copied to the output directory (belt and
+    braces). CopyToBuildDirectory is what actually feeds the copy-local list.
+  -->
+  <Target Name="LlamaMcpNoTestAppsettings" AfterTargets="ResolveProjectReferences" BeforeTargets="AssignTargetPaths;_CopyFilesMarkedCopyLocal;CopyFilesToOutputDirectory">
+    <ItemGroup>
+      <None Remove="@(None)" Condition="'%(None.Filename)%(None.Extension)' == 'appsettings.json'" />
+      <Content Remove="@(Content)" Condition="'%(Content.Filename)%(Content.Extension)' == 'appsettings.json'" />
+      <CopyToBuildDirectory Remove="@(CopyToBuildDirectory)" Condition="'%(CopyToBuildDirectory.Filename)%(CopyToBuildDirectory.Extension)' == 'appsettings.json'" />
+    </ItemGroup>
+  </Target>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+</Project>

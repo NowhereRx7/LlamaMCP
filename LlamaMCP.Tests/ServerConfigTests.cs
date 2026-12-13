@@ -1,0 +1,208 @@
+namespace LlamaMCP.Tests;
+
+/// <summary>
+/// Offline unit tests for <see cref="ServerConfig"/>: the constructor normalization
+/// rules and the <see cref="ServerConfig.Load(string[])"/> command-line/config-file
+/// handling. Each test that touches disk uses a temp file it owns and cleans up.
+/// </summary>
+public sealed class ServerConfigTests : IDisposable
+{
+    private readonly List<string> _tempFiles = new();
+
+    public void Dispose()
+    {
+        foreach (var file in _tempFiles)
+        {
+            try
+            {
+                if (File.Exists(file))
+                {
+                    File.Delete(file);
+                }
+            }
+            catch (IOException)
+            {
+                // Best-effort cleanup; a leftover temp file is harmless.
+            }
+        }
+    }
+
+    /// <summary>Writes <paramref name="contents"/> to a unique temp file and returns its path.</summary>
+    private string WriteTempConfig(string contents)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"llamamcp-tests-{Guid.NewGuid():N}.json");
+        File.WriteAllText(path, contents);
+        _tempFiles.Add(path);
+        return path;
+    }
+
+    // ---------- Constructor ----------
+
+    [Fact]
+    public void Ctor_TrimsTrailingSlashFromBaseUrl()
+    {
+        var cfg = new ServerConfig("http://localhost:8080/", "m", "status.log");
+
+        Assert.Equal("http://localhost:8080", cfg.BaseUrl);
+    }
+
+    [Fact]
+    public void Ctor_TrimsMultipleTrailingSlashes()
+    {
+        var cfg = new ServerConfig("http://localhost:8080///", "m", "status.log");
+
+        Assert.Equal("http://localhost:8080", cfg.BaseUrl);
+    }
+
+    [Fact]
+    public void Ctor_PreservesModelAndLogPath()
+    {
+        var cfg = new ServerConfig("http://localhost:8080", "my-model", "my-status.log");
+
+        Assert.Equal("my-model", cfg.Model);
+        Assert.Equal("my-status.log", cfg.LogPath);
+    }
+
+    // ---------- Load: argument parsing ----------
+
+    [Fact]
+    public void Load_NoArgs_UsesDefaults_WhenNoConfigFileBesideExecutable()
+    {
+        // The test output directory does not ship an appsettings.json, so the
+        // built-in generic defaults apply.
+        Assert.False(File.Exists(ServerConfig.DefaultConfigPath));
+
+        var cfg = ServerConfig.Load(Array.Empty<string>());
+
+        Assert.Equal(ServerConfig.DefaultBaseUrl, cfg.BaseUrl);
+        Assert.Equal(ServerConfig.DefaultModel, cfg.Model);
+        Assert.Equal(ServerConfig.DefaultLogPath, cfg.LogPath);
+    }
+
+    [Fact]
+    public void Load_ExplicitConfigFile_AppliesValues()
+    {
+        var path = WriteTempConfig("""{"baseUrl": "http://remote:9090/", "model": "big", "logPath": "custom.log"}""");
+
+        var cfg = ServerConfig.Load(["--config", path]);
+
+        Assert.Equal("http://remote:9090", cfg.BaseUrl);
+        Assert.Equal("big", cfg.Model);
+        // Relative log paths resolve against the executable's directory (not the config file's).
+        // AppContext.BaseDirectory has no trailing separator; GetDirectoryName does not include it.
+        Assert.Equal(Path.GetDirectoryName(AppContext.BaseDirectory), Path.GetDirectoryName(cfg.LogPath));
+        Assert.Equal("custom.log", Path.GetFileName(cfg.LogPath));
+    }
+
+    [Fact]
+    public void Load_ConfigEqualsSyntax_Works()
+    {
+        var path = WriteTempConfig("""{"baseUrl": "http://remote:1", "model": "m1"}""");
+
+        var cfg = ServerConfig.Load([$"--config={path}"]);
+
+        Assert.Equal("http://remote:1", cfg.BaseUrl);
+        Assert.Equal("m1", cfg.Model);
+    }
+
+    [Fact]
+    public void Load_PositionalSyntax_Works()
+    {
+        var path = WriteTempConfig("""{"baseUrl": "http://remote:2", "model": "m2"}""");
+
+        var cfg = ServerConfig.Load([path]);
+
+        Assert.Equal("http://remote:2", cfg.BaseUrl);
+    }
+
+    [Fact]
+    public void Load_MissingExplicitConfigFile_Throws()
+    {
+        var missing = Path.Combine(Path.GetTempPath(), $"llamamcp-missing-{Guid.NewGuid():N}.json");
+
+        var ex = Assert.Throws<ServerConfigException>(() => ServerConfig.Load(["--config", missing]));
+        Assert.Contains(missing, ex.Message);
+    }
+
+    [Fact]
+    public void Load_ConfigFlagWithoutValue_Throws()
+    {
+        Assert.Throws<ServerConfigException>(() => ServerConfig.Load(["--config"]));
+    }
+
+    [Fact]
+    public void Load_InvalidJsonConfigFile_Throws()
+    {
+        var path = WriteTempConfig("this is not json {{{");
+
+        var ex = Assert.Throws<ServerConfigException>(() => ServerConfig.Load(["--config", path]));
+        Assert.Contains(path, ex.Message);
+    }
+
+    [Fact]
+    public void Load_MissingOptionalKeys_FallsBackToDefaults()
+    {
+        var path = WriteTempConfig("""{"model": "only-model-set"}""");
+
+        var cfg = ServerConfig.Load(["--config", path]);
+
+        Assert.Equal("only-model-set", cfg.Model);
+        Assert.Equal(ServerConfig.DefaultBaseUrl, cfg.BaseUrl);
+        Assert.Equal(ServerConfig.DefaultLogPath, cfg.LogPath);
+    }
+
+    [Fact]
+    public void Load_EmptyStringValues_FallBackToDefaults()
+    {
+        var path = WriteTempConfig("""{"baseUrl": "", "model": "  "}""");
+
+        var cfg = ServerConfig.Load(["--config", path]);
+
+        Assert.Equal(ServerConfig.DefaultBaseUrl, cfg.BaseUrl);
+        Assert.Equal(ServerConfig.DefaultModel, cfg.Model);
+    }
+
+    [Fact]
+    public void Load_IgnoresUnrelatedArguments()
+    {
+        var path = WriteTempConfig("""{"baseUrl": "http://remote:3", "model": "m3"}""");
+
+        var cfg = ServerConfig.Load(["--verbose", "--unknown-flag", path, "trailing"]);
+
+        Assert.Equal("http://remote:3", cfg.BaseUrl);
+    }
+
+    [Fact]
+    public void Load_RelativeLogPath_ResolvesAgainstExecutableDirectory()
+    {
+        var path = WriteTempConfig("""{"logPath": "relative/status.log"}""");
+
+        var cfg = ServerConfig.Load(["--config", path]);
+
+        // Relative log paths resolve against the executable's directory, not the config file's.
+        Assert.Equal(Path.GetDirectoryName(AppContext.BaseDirectory), Path.GetDirectoryName(cfg.LogPath));
+        Assert.Equal(Path.Combine("relative", "status.log"), cfg.LogPath);
+    }
+
+    [Fact]
+    public void Load_AbsoluteLogPath_IsKeptAsIs()
+    {
+        var logPath = Path.Combine(Path.GetTempPath(), $"llamamcp-abs-{Guid.NewGuid():N}.log");
+        try
+        {
+            var escaped = logPath.Replace("\\", "\\\\");
+            var path = WriteTempConfig($$"""{"logPath": "{{escaped}}"}""");
+
+            var cfg = ServerConfig.Load(["--config", path]);
+
+            Assert.Equal(logPath, cfg.LogPath);
+        }
+        finally
+        {
+            if (File.Exists(logPath))
+            {
+                File.Delete(logPath);
+            }
+        }
+    }
+}
