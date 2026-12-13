@@ -89,7 +89,8 @@ public sealed class ServerConfigTests : IDisposable
         Assert.Equal("http://remote:9090", cfg.BaseUrl);
         Assert.Equal("big", cfg.Model);
         // Relative log paths resolve against the executable's directory (not the config file's).
-        // AppContext.BaseDirectory has no trailing separator; GetDirectoryName does not include it.
+        // AppContext.BaseDirectory ends with a trailing separator; GetDirectoryName strips it,
+        // so both sides collapse to the same directory here.
         Assert.Equal(Path.GetDirectoryName(AppContext.BaseDirectory), Path.GetDirectoryName(cfg.LogPath));
         Assert.Equal("custom.log", Path.GetFileName(cfg.LogPath));
     }
@@ -180,8 +181,8 @@ public sealed class ServerConfigTests : IDisposable
         var cfg = ServerConfig.Load(["--config", path]);
 
         // Relative log paths resolve against the executable's directory, not the config file's.
-        Assert.Equal(Path.GetDirectoryName(AppContext.BaseDirectory), Path.GetDirectoryName(cfg.LogPath));
-        Assert.Equal(Path.Combine("relative", "status.log"), cfg.LogPath);
+        // AppContext.BaseDirectory carries a trailing separator; the resolved path is rooted there.
+        Assert.Equal(Path.Combine(AppContext.BaseDirectory, "relative", "status.log"), cfg.LogPath);
     }
 
     [Fact]

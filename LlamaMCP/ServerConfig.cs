@@ -127,6 +127,17 @@ public sealed class ServerConfig
         string.IsNullOrWhiteSpace(value) ? fallback : value.Trim();
 
     /// <summary>Relative log paths are resolved against the executable's directory.</summary>
-    private static string ResolveLogPath(string logPath) =>
-        Path.IsPathRooted(logPath) ? logPath : Path.Combine(AppContext.BaseDirectory, logPath);
+    private static string ResolveLogPath(string logPath)
+    {
+        if (Path.IsPathRooted(logPath))
+        {
+            return logPath;
+        }
+
+        // Config files may use forward slashes (e.g. "relative/status.log"); Path.Combine
+        // preserves them verbatim, yielding mixed-separator paths. Normalize to the
+        // platform separator so the resolved LogPath is consistent.
+        var normalized = logPath.Replace('/', Path.DirectorySeparatorChar);
+        return Path.Combine(AppContext.BaseDirectory, normalized);
+    }
 }

@@ -12,7 +12,7 @@ internal static class TestSupport
 {
     /// <summary>Parses each non-empty line written to <paramref name="writer"/> as a JSON object.</summary>
     internal static List<JsonObject> ParseLines(TextWriter writer) =>
-        writer.ToString()
+        writer.ToString()!
             .Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries)
             .Select(line => JsonNode.Parse(line)!.AsObject())
             .ToList();

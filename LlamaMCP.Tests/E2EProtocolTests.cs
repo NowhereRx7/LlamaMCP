@@ -62,10 +62,10 @@ public sealed class E2EProtocolTests
 
         var response = Assert.Single(TestSupport.ParseLines(stdout));
         var tools = response["result"]!.AsObject()["tools"]!.AsArray();
-        var tool = Assert.Single(tools).AsObject();
+        var tool = Assert.Single(tools)!.AsObject();
         Assert.Equal("consult_deep_reasoner", tool["name"]!.GetValue<string>());
         var schema = tool["inputSchema"]!.AsObject();
-        Assert.Equal("question", Assert.Single(schema["required"]!.AsArray()).GetValue<string>());
+        Assert.Equal("question", Assert.Single(schema["required"]!.AsArray())!.GetValue<string>());
         Assert.True(schema["properties"]!.AsObject().ContainsKey("question"));
     }
 
