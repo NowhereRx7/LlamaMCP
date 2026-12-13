@@ -1,2 +1,3 @@
-- Always use `read_file`, `list_files`, and `search_files` instead of `execute_command` when inspecting workspace files or directories.
-- Reserve `execute_command` strictly for `dotnet build`, `dotnet test`, `dotnet publish`, and `git` commands.
+# Tool Rules
+- Always use `read_files` and `search_codebase` instead of `run_commands` when inspecting workspace files or directories.
+- Reserve `run_commands` strictly for `dotnet build`, `dotnet test`, `dotnet publish`, and `git` commands.
