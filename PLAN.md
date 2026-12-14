@@ -3,6 +3,13 @@
 Status: **47/47 non-live tests passing**, clean build, zero warnings.
 Full run: `dotnet test E:\LlamaMCP\LlamaMCP.Tests\LlamaMCP.Tests.csproj -c Debug --filter "Category!=Live"`
 
+## Notes
+
+- 2026-12-14: `LlamaMCP/appsettings.json` is now **untracked from git** (`git rm --cached`, local
+  copy retained on disk) and added to `.gitignore`. Reason: appsettings.json will now contain
+  actual configuration for local network testing (secrets), so it must not be committed.
+  If a fresh clone needs the file, recreate it locally from the sample in `README.md`.
+
 ## DONE: multi-slot `/slots` progress polling + live telemetry
 
 Implemented via new `LlamaMCP/SlotsTracker.cs` (internal, BCL-only): T0 baseline diffing,
