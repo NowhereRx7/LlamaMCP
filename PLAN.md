@@ -6,6 +6,11 @@ Status: **47/47 offline tests + 3/3 Live tests passing** (verified 2026-12-14 ag
 
 ## Notes
 
+- 2026-12-14: Live generation test now runs a background `SlotActivityWatcher`
+  (`LlamaMCP.Tests/TestSupport.cs`) polling GET `{BaseUrl}/slots` — the same liveness
+  signal the app polls — while generation is in flight. If the bounded wait times out, the
+  failure message includes a diagnosis (busy-slot decoded count / tok-s from the watch, or
+  "no slot ever reported is_processing=true"), so slow-but-working is distinguishable from dead.
 - 2026-12-14: `LlamaMCP/appsettings.json` is now **untracked from git** (`git rm --cached`, local
   copy retained on disk) and added to `.gitignore`. Reason: appsettings.json will now contain
   actual configuration for local network testing (secrets), so it must not be committed.

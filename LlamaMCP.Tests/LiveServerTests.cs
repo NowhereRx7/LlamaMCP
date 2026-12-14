@@ -15,6 +15,11 @@ namespace LlamaMCP.Tests;
 /// as few generation-triggering calls as possible (exactly one in this class; the
 /// other tests are plain GETs that never touch the model). Any new Live test must
 /// follow the same rule or the whole suite becomes unbearably slow.
+///
+/// The generation test additionally runs a background <see cref="SlotActivityWatcher"/>
+/// that polls GET {BaseUrl}/slots — the same liveness signal the application itself
+/// polls — so test output (and any timeout failure message) shows whether the backend
+/// slot was actively decoding: slow-but-working vs. dead.
 /// </summary>
 public sealed class LiveServerTests
 {
@@ -71,9 +76,16 @@ public sealed class LiveServerTests
             ["max_tokens"] = 64
         }));
 
-        // Bound the wait so a stalled/slow backend fails fast instead of hanging the suite.
+        // Bound the wait so a stalled/slow backend fails fast instead of hanging the
+        // suite. In parallel, watch GET {BaseUrl}/slots — the same liveness signal
+        // the app polls — so a failure message can say whether the backend was
+        // actively decoding (slow) or dead (stalled).
+        using var watcher = new SlotActivityWatcher(config.BaseUrl, TimeSpan.FromSeconds(5));
         var finished = await Task.WhenAny(call, Task.Delay(LiveGenerationTimeout));
-        Assert.Same(call, finished);
+        var diagnosis = watcher.StopAndSummarize();
+        Assert.True(
+            ReferenceEquals(call, finished),
+            $"Generation did not complete within {LiveGenerationTimeout}. {diagnosis}");
         await call; // surface any transport exception
 
         var response = Assert.Single(TestSupport.ParseLines(stdout));

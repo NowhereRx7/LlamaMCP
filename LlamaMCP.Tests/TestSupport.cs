@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace LlamaMCP.Tests;
@@ -59,6 +60,171 @@ internal static class TestSupport
 
             Thread.Sleep(5);
         }
+    }
+}
+
+/// <summary>
+/// Polls GET {BaseUrl}/slots in the background while a Live test drives a real
+/// completion, the same liveness signal the application itself uses. Tracks the
+/// busy slot's generated-token count over time so test output shows whether the
+/// backend is slow-but-working (counter climbing) or genuinely stalled (counter
+/// flat), and folds that diagnosis into the failure message when a wait times out.
+/// BCL-only and thread-safe; every failure mode degrades to a short summary line.
+/// </summary>
+internal sealed class SlotActivityWatcher : IProgressLogger, IDisposable
+{
+    private readonly HttpClient _http;
+    private readonly CancellationTokenSource _cts = new();
+    private readonly object _lock = new();
+    private readonly List<string> _samples = new();
+    private readonly TimeSpan _interval;
+    private Task? _loop;
+
+    private int _busySlotId = -1;
+    private int _lastDecoded;
+    private int _lastProgressReported;
+    private double _lastProgressSeconds;
+    private double _lastSampleSeconds;
+    private bool _hasLastSample;
+
+    public SlotActivityWatcher(string baseUrl, TimeSpan interval)
+    {
+        _interval = interval;
+        _http = new HttpClient(new SocketsHttpHandler())
+        {
+            BaseAddress = new Uri(baseUrl),
+            Timeout = TimeSpan.FromSeconds(10)
+        };
+
+        _loop = Task.Run(PollLoopAsync);
+    }
+
+    public Task LogAsync(string message)
+    {
+        lock (_lock)
+        {
+            _samples.Add(message);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private async Task PollLoopAsync()
+    {
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        while (!_cts.IsCancellationRequested)
+        {
+            try
+            {
+                var body = await _http.GetStringAsync($"{_http.BaseAddress}/slots").ConfigureAwait(false);
+                Report(body, stopwatch.Elapsed.TotalSeconds);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+            {
+                // Backend unreachable mid-shutdown or briefly busy — keep polling.
+            }
+
+            try
+            {
+                await Task.Delay(_interval, _cts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+        }
+    }
+
+    /// <summary>Extracts the busy slot's decoded count (same field logic as <c>SlotsTracker</c>) and logs progress.</summary>
+    private void Report(string body, double elapsedSeconds)
+    {
+        JsonArray slots;
+        try
+        {
+            slots = JsonNode.Parse(body) as JsonArray ?? new JsonArray();
+        }
+        catch (JsonException)
+        {
+            return;
+        }
+
+        JsonObject? busy = null;
+        foreach (var node in slots)
+        {
+            if (node is not JsonObject slot)
+            {
+                continue;
+            }
+
+            if (slot["is_processing"] is JsonValue flag && flag.TryGetValue(out bool processing) && processing)
+            {
+                busy = slot;
+                break;
+            }
+        }
+
+        if (busy is null)
+        {
+            return; // nothing generating right now; nothing to report
+        }
+
+        var decoded = SlotsTracker.ExtractDecodedCount(busy);
+        lock (_lock)
+        {
+            _busySlotId = GetInt(busy, "id", _busySlotId);
+
+            var delta = decoded - _lastDecoded;
+            var deltaSeconds = elapsedSeconds - _lastSampleSeconds;
+            if (!_hasLastSample || delta <= 0)
+            {
+                _lastDecoded = decoded;
+                _lastSampleSeconds = elapsedSeconds;
+                _hasLastSample = true;
+                return;
+            }
+
+            // Emit a heartbeat every 5 decoded tokens or every 5 seconds, whichever first.
+            if (decoded - _lastProgressReported >= 5 || elapsedSeconds - _lastProgressSeconds >= 5)
+            {
+                _samples.Add($"slots watched: +{delta} decoded in {deltaSeconds:F1}s ({decoded / Math.Max(deltaSeconds, 0.001):F2} tok/s total)");
+                _lastProgressReported = decoded;
+                _lastProgressSeconds = elapsedSeconds;
+            }
+
+            _lastDecoded = decoded;
+            _lastSampleSeconds = elapsedSeconds;
+        }
+    }
+
+    private static int GetInt(JsonNode? node, string name, int fallback) =>
+        node is JsonObject o && o[name] is JsonValue v && v.TryGetValue(out int i) ? i : fallback;
+
+    /// <summary>Stops polling and returns a one-paragraph diagnosis for a timed-out wait.</summary>
+    public string StopAndSummarize()
+    {
+        _cts.Cancel();
+        try
+        {
+            _loop?.Wait(TimeSpan.FromSeconds(2));
+        }
+        catch (AggregateException)
+        {
+            // Loop observes cancellation; exceptions are irrelevant here.
+        }
+
+        lock (_lock)
+        {
+            return _samples.Count == 0
+                ? "SlotActivityWatcher: no slot ever reported is_processing=true during the wait."
+                : $"SlotActivityWatcher: {_samples.Count} sample(s); {_samples[^1]}";
+        }
+    }
+
+    public void Dispose()
+    {
+        _cts.Cancel();
+        _cts.Dispose();
+        _http.Dispose();
     }
 }
 
