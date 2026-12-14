@@ -1,8 +1,41 @@
 # PLAN — LlamaMCP
 
-Status: **47/47 offline tests + 3/3 Live tests passing** (verified 2026-12-14 against `http://s-r815.otfs:11434`), clean build, zero warnings.
+Status: **IN PROGRESS — async start/result job tool** (config groundwork done; McpServer/tests/README remaining). Last verified green state: **47/47 offline tests + 3/3 Live tests passing** (2026-12-14 against `http://s-r815.otfs:11434`). **Do NOT trust the green state until the in-progress section below is finished and build+test pass again.**
 - Offline (default, no backend needed): `dotnet test E:\LlamaMCP\LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category!=Live"`
 - Live (needs reachable llama-server): `dotnet test E:\LlamaMCP\LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category=Live"` — takes ~3.5 min; the backend is slow to answer, **not hung** when it looks idle.
+
+## IN PROGRESS: async start/result/cancel job tools + configurable tool description / wait timeout
+
+Adding an async job model (`start` returns a job id immediately; `result` polls/waits with a
+configurable timeout) plus two new config settings: `ToolDescription` (advertised in
+`tools/list`) and `WaitTimeoutSeconds` (default 900, clamped ≥ 1).
+
+### DONE (uncommitted)
+- `LlamaMCP/ServerConfig.cs`: `ToolDescription` + `WaitTimeoutSeconds` properties,
+  `DefaultToolDescription`/`DefaultWaitTimeoutSeconds` consts, ctor params (optional, defaulted),
+  `ConfigFile` fields parsed from JSON, wired in `Load`.
+- `LlamaMCP/appsettings.json`: added `ToolDescription` and `WaitTimeoutSeconds: 900`.
+- `LlamaMCP/SlotsTracker.cs`: added `PrefillProcessed`/`PrefillTotal` public properties
+  (null when the key isn't reported) backed by `_processed`/`_total`/`_hasProcessed`/`_hasTotal`,
+  populated inside `Observe` under the lock.
+
+### TODO (in order)
+1. **`LlamaMCP/McpServer.cs`** — the bulk of the work:
+   - `tools/list`: use `_config.ToolDescription` instead of the hardcoded description; make it an
+     instance method (currently `static`).
+   - Async job semantics: `start` returns immediately with a job id; background task runs the
+     health check + completion; `result` (or `start` with `wait=true`) polls until done/timeout.
+     Decide: keep single tool name with an `action` param, or two tools. Single-tool-with-action
+     is the smaller change and keeps E2E tests mostly intact.
+   - Timeout text for `result` waits should include the last known telemetry (`FormatGeneratedLine`).
+2. **Tests** (`LlamaMCP.Tests`): `ServerConfigTests` for the two new settings (defaults, JSON
+   parsing, clamp); E2E tests for start/result flow incl. wait-timeout path; keep Live tests working
+   (Live generation test drives `HandleLineAsync` — check what params it must now send; keep the
+   "one generation-triggering call" constraint).
+3. **`README.md`** (spec source of truth): document `ToolDescription`/`WaitTimeoutSeconds` config
+   keys, new tool contract, and the config sample.
+4. `dotnet build` + `dotnet test --filter "Category!=Live"` clean, then re-run Live suite.
+5. Commit with a brief imperative message (stage specific files; appsettings.json is gitignored).
 
 ## Notes
 
@@ -129,3 +162,35 @@ stamps timestamps, so telemetry only changes the message strings built in `McpSe
   47 `Unit` (offline) + 3 `Live` (require a reachable llama-server; see `LiveServerTests.cs`).
 - `README.md` (`E:\LlamaMCP\README.md`) is the spec source of truth for config behavior; keep it in sync.
 - The original prompt/spec text is not saved in the repo — consider adding it (e.g. `PROMPT.md`).
+
+---
+
+## Audit additions (2026-12-14): missing checklist items — 3-tool contract
+
+The "IN PROGRESS" section above plans `start` + `result` only and leaves the tool shape open
+("single tool name with an `action` param, or two tools"). The requirements are fixed:
+**exactly three tools — `start`, `result`, `cancel`**. Items required by the checklist but not
+tracked above:
+
+- [ ] **Decision (settles TODO #1):** `tools/list` exposes exactly three tools:
+      `start(prompt, context?, enable_thinking?, max_tokens?)`, `result(job_id, wait?)`,
+      `cancel()`. Do NOT collapse into a single tool with an `action` param.
+- [ ] `start`: 3s `/health` pre-check, then return `{status: "started", job_id, next_action}`
+      immediately; background task runs the completion. **Reject an overlapping `start`** while a
+      generation is in flight (single in-flight-job guard).
+      Test: a second concurrent `start` gets a busy/`isError` response without touching the backend.
+- [ ] `result(job_id, wait=false)`: immediate poll snapshot; `wait=true`: block via
+      `Task.WhenAny` (generation task, cancellation, `WaitTimeoutSeconds`) so it returns the
+      instant the job finishes or is cancelled — never sit out the full timeout needlessly.
+      Test: `start` → `result(wait=false)` → `result(wait=true)` early-unblock E2E.
+- [ ] `cancel()`: zero args; cancels the in-flight generation through its
+      `CancellationTokenSource`; a waiting `result(wait=true)` unblocks immediately.
+      Test: cancel a running job end-to-end (`E2EProtocolTests`).
+- [ ] `result` JSON payload carries telemetry: elapsed `mm:ss` + generated tokens/sec alongside
+      the completion text (status.log already has both via `ProgressLogger.FormatGeneratedLine`).
+- [ ] Serve the `tools/list` description from `config.ToolDescription` — `McpServer.ToolsListResult`
+      currently hardcodes it (McpServer.cs:146); update
+      `E2EProtocolTests.ToolsList_ExposesSingleConsultTool` to assert the new 3-tool set.
+- [ ] README: document the 3-tool flow, `ToolDescription`/`WaitTimeoutSeconds`, and update the
+      client config sample's `alwaysAllow` from `["consult_deep_reasoner"]` to the new tool names
+      (TODO #3 above predates the `cancel` requirement).
