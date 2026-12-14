@@ -161,9 +161,11 @@ stamps timestamps, so telemetry only changes the message strings built in `McpSe
   third-party runtime NuGet dependencies** (BCL only). Tests are split by `[Trait("Category", ...)]`:
   47 `Unit` (offline) + 3 `Live` (require a reachable llama-server; see `LiveServerTests.cs`).
 - `README.md` (`E:\LlamaMCP\README.md`) is the spec source of truth for config behavior; keep it in sync.
-- **Git pager hangs the command harness**: `git log`/`git diff` etc. open `less` even with `--no-pager`
-  (Git for Windows pager config wins). Always invoke paged git subcommands as
-  `git -C E:\LlamaMCP -c core.pager=cat <subcommand>` (or set `$env:GIT_PAGER='cat'` first), never bare.
+- **Git pager hangs the command harness**: any bare paged git subcommand (`git log`, `git diff`,
+  `git show`, …) opens `less` and blocks until 'q' is pressed manually. Never run them bare; always
+  pass an explicit pager override: `git -C E:\LlamaMCP -c core.pager=cat <subcommand>`
+  (or set `$env:GIT_PAGER='cat'` first). Non-paged subcommands (`git status`, `git add`,
+  `git commit`) are fine bare.
 - The original prompt/spec text is not saved in the repo — consider adding it (e.g. `PROMPT.md`).
 
 ---
