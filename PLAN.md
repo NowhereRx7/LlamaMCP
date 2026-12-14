@@ -1,9 +1,21 @@
 # PLAN — LlamaMCP
 
-Status: **28/28 tests passing**, clean build, zero warnings.
-Full run: `dotnet test E:\LlamaMCP\LlamaMCP.Tests\LlamaMCP.Tests.csproj -c Debug --no-restore`
+Status: **47/47 non-live tests passing**, clean build, zero warnings.
+Full run: `dotnet test E:\LlamaMCP\LlamaMCP.Tests\LlamaMCP.Tests.csproj -c Debug --filter "Category!=Live"`
 
-## Planned: multi-slot `/slots` progress polling + live telemetry (NOT started — do not implement until go-ahead)
+## DONE: multi-slot `/slots` progress polling + live telemetry
+
+Implemented via new `LlamaMCP/SlotsTracker.cs` (internal, BCL-only): T0 baseline diffing,
+single-slot fast path, multi-slot latching by exact `id_task` (fallback to slot `id`),
+prompt-distance tiebreak, thread-safe `DecodedCount`/`TokensPerSecond`, malformed-body
+tolerance. `McpServer` grew a settable `SlotsPollInterval`, a stopwatch, and the centralized
+`FormatGeneratedLine` → `generated: N tokens (mm:ss[, R.R tok/s])` used by both the poller
+and the SSE chunk loop (token source: live /slots decoded count when > 0, else SSE usage
+count — resolves the old "chunk-level lines show 0 without usage" quirk noted below).
+Coverage: `LlamaMCP.Tests/SlotsTrackerTests.cs` (deterministic, sequential) + two E2E
+telemetry tests in `E2EProtocolTests.cs`.
+
+### Original plan (kept for reference)
 
 Goal: the `/slots` polling in `E:\LlamaMCP\LlamaMCP\McpServer.cs` must support both single-slot
 (`--parallel 1`) and multi-slot (`--parallel > 1`) `llama-server` instances and log live
@@ -80,7 +92,7 @@ stamps timestamps, so telemetry only changes the message strings built in `McpSe
   echoing `$LASTEXITCODE`; the harness exit-code field is unreliable. When batching commands, only the final
   terminal screen is visible.
 - Test stack: xUnit 2.9.3 + Microsoft.NET.Test.Sdk 17.14.1 (test-only). The app project must keep **zero
-  third-party runtime NuGet dependencies** (BCL only). 28 tests total; `LiveFactAttribute.cs` gates tests that
-  need a live llama-server backend.
+  third-party runtime NuGet dependencies** (BCL only). 47 non-live tests total; `LiveFactAttribute.cs` gates
+  tests that need a live llama-server backend.
 - `README.md` (`E:\LlamaMCP\README.md`) is the spec source of truth for config behavior; keep it in sync.
 - The original prompt/spec text is not saved in the repo — consider adding it (e.g. `PROMPT.md`).

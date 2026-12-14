@@ -11,4 +11,9 @@
     <None Update="appsettings.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <!-- The test project pokes internals (SlotsTracker, format helpers) directly. -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="LlamaMCP.Tests" />
+  </ItemGroup>
+
 </Project>

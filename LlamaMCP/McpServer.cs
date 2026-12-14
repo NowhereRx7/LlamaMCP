@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -29,7 +30,7 @@ public sealed class McpServer : IDisposable
     public const string LoadingMessage = "llama-server is currently loading the model into RAM. Try again shortly or proceed locally.";
 
     private static readonly TimeSpan HealthTimeout = TimeSpan.FromSeconds(3);
-    private static readonly TimeSpan SlotsPollInterval = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan DefaultSlotsPollInterval = TimeSpan.FromSeconds(3);
     private const int DefaultMaxTokens = 2048;
 
     private readonly ServerConfig _config;
@@ -38,6 +39,18 @@ public sealed class McpServer : IDisposable
     private readonly TextWriter _stdout;
     private readonly SemaphoreSlim _stdoutGate = new(1, 1);
     private bool _disposed;
+
+    /// <summary>
+    /// Interval between background GET /slots polls. Tests may shorten it; values
+    /// less than or equal to zero fall back to the 3-second default.
+    /// </summary>
+    public TimeSpan SlotsPollInterval
+    {
+        get => _slotsPollInterval;
+        set => _slotsPollInterval = value > TimeSpan.Zero ? value : DefaultSlotsPollInterval;
+    }
+
+    private TimeSpan _slotsPollInterval = TimeSpan.FromSeconds(3);
 
     public McpServer(ServerConfig config, IProgressLogger progress, HttpMessageHandler httpHandler, TextWriter? stdout = null)
     {
@@ -214,12 +227,15 @@ public sealed class McpServer : IDisposable
             return;
         }
 
-        // 2. Background /slots progress poller + streaming completion.
+        // 2. T0 slot snapshot (immediately before the completion POST), elapsed-time
+        //    stopwatch, background /slots progress poller, then the streaming completion.
+        var tracker = await CreateSlotsTrackerAsync((question.Length + context.Length) / 4).ConfigureAwait(false);
         using var pollCts = new CancellationTokenSource();
-        var pollerTask = PollSlotsAsync(pollCts.Token);
+        var stopwatch = Stopwatch.StartNew();
+        var pollerTask = PollSlotsAsync(pollCts.Token, tracker, stopwatch);
         try
         {
-            var reply = await CompleteStreamingAsync(question, context, enableThinking, maxTokens, progressToken).ConfigureAwait(false);
+            var reply = await CompleteStreamingAsync(question, context, enableThinking, maxTokens, progressToken, tracker, stopwatch).ConfigureAwait(false);
             await WriteAsync(ToolResult(id, reply, isError: false)).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
@@ -264,8 +280,33 @@ public sealed class McpServer : IDisposable
         }
     }
 
-    /// <summary>Polls GET {BaseUrl}/slots every 3 seconds until the completion finishes.</summary>
-    private async Task PollSlotsAsync(CancellationToken cancellationToken)
+    /// <summary>
+    /// Takes the T0 snapshot of GET {BaseUrl}/slots immediately before the completion
+    /// POST. Best-effort: on failure returns a tracker with an empty baseline, which
+    /// still latches onto the first slot that shows processing activity.
+    /// </summary>
+    private async Task<SlotsTracker> CreateSlotsTrackerAsync(int estimatedPromptTokens)
+    {
+        string? t0 = null;
+        try
+        {
+            using var cts = new CancellationTokenSource(HealthTimeout);
+            using var response = await _http.GetAsync($"{_config.BaseUrl}/slots", cts.Token).ConfigureAwait(false);
+            if (response.IsSuccessStatusCode)
+            {
+                t0 = await response.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+        {
+            // Best-effort; the tracker degrades gracefully without a baseline.
+        }
+
+        return new SlotsTracker(estimatedPromptTokens, t0);
+    }
+
+    /// <summary>Polls GET {BaseUrl}/slots every <see cref="SlotsPollInterval"/> until the completion finishes.</summary>
+    private async Task PollSlotsAsync(CancellationToken cancellationToken, SlotsTracker tracker, Stopwatch stopwatch)
     {
         while (!cancellationToken.IsCancellationRequested)
         {
@@ -275,7 +316,11 @@ public sealed class McpServer : IDisposable
                 if (response.IsSuccessStatusCode)
                 {
                     var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-                    await LogSlotsProgressAsync(body).ConfigureAwait(false);
+                    var telemetry = tracker.Observe(body, stopwatch.Elapsed.TotalSeconds);
+                    if (telemetry.HasValue)
+                    {
+                        await LogSlotsTelemetryAsync(telemetry.Value, stopwatch).ConfigureAwait(false);
+                    }
                 }
             }
             catch when (cancellationToken.IsCancellationRequested)
@@ -298,68 +343,27 @@ public sealed class McpServer : IDisposable
         }
     }
 
-    private async Task LogSlotsProgressAsync(string body)
+    private async Task LogSlotsTelemetryAsync(SlotTelemetry telemetry, Stopwatch stopwatch)
     {
-        try
+        if (telemetry.Processed is { } processed && telemetry.Total is { } total)
         {
-            if (JsonNode.Parse(body) is not JsonArray slots)
-            {
-                return;
-            }
-
-            foreach (var slot in slots)
-            {
-                if (slot is not JsonObject o)
-                {
-                    continue;
-                }
-
-                var processed = o["n_prompt_tokens_processed"]?.GetValue<int>();
-                var total = o["n_prompt_tokens"]?.GetValue<int>();
-                var decoded = ExtractDecodedCount(o);
-
-                if (processed.HasValue && total.HasValue)
-                {
-                    await _progress.LogAsync($"prefill: {processed}/{total}").ConfigureAwait(false);
-                }
-
-                await _progress.LogAsync($"generated: {decoded} tokens").ConfigureAwait(false);
-            }
+            await _progress.LogAsync($"prefill: {processed}/{total}").ConfigureAwait(false);
         }
-        catch (JsonException)
-        {
-            // Ignore unparseable slot payloads.
-        }
+
+        await _progress.LogAsync(FormatGeneratedLine(telemetry.Decoded, stopwatch.Elapsed.TotalSeconds, telemetry.TokensPerSecond)).ConfigureAwait(false);
     }
 
     /// <summary>
-    /// Extracts the generated-token count for a slot. Newer llama-server builds report it
-    /// inside the <c>next_token</c> array (<c>next_token[0].n_decoded</c>); older builds
-    /// expose a top-level <c>n_decoded</c>. Returns 0 when neither is present or numeric.
+    /// Formats the generation-progress line shared by the /slots poller and the SSE
+    /// chunk loop: <c>generated: N tokens (mm:ss[, R.R tok/s])</c>. The rate is
+    /// omitted when it can't be computed (first sample, or zero inter-poll delta).
     /// </summary>
-    private static int ExtractDecodedCount(JsonObject slot)
+    private static string FormatGeneratedLine(int tokens, double elapsedSeconds, double? tokensPerSecond)
     {
-        if (slot["next_token"] is JsonArray nextTokens
-            && nextTokens.Count > 0
-            && nextTokens[0] is JsonObject first
-            && TryGetInt(first["n_decoded"], out var nested))
-        {
-            return nested;
-        }
-
-        return TryGetInt(slot["n_decoded"], out var top) ? top : 0;
-    }
-
-    private static bool TryGetInt(JsonNode? node, out int value)
-    {
-        value = 0;
-        if (node is JsonValue v && v.TryGetValue(out int i))
-        {
-            value = i;
-            return true;
-        }
-
-        return false;
+        var elapsed = TimeSpan.FromSeconds(Math.Max(0, elapsedSeconds));
+        var mmss = $"{(int)elapsed.TotalMinutes:00}:{elapsed.Seconds:00}";
+        var speed = tokensPerSecond is { } rate && rate > 0 ? $", {rate:F1} tok/s" : string.Empty;
+        return $"generated: {tokens} tokens ({mmss}{speed})";
     }
 
     /// <summary>
@@ -367,7 +371,8 @@ public sealed class McpServer : IDisposable
     /// assembles the reply, emitting MCP notifications/progress when requested.
     /// </summary>
     private async Task<string> CompleteStreamingAsync(
-        string question, string context, bool enableThinking, int maxTokens, JsonNode? progressToken)
+        string question, string context, bool enableThinking, int maxTokens, JsonNode? progressToken,
+        SlotsTracker tracker, Stopwatch stopwatch)
     {
         var payload = new JsonObject
         {
@@ -420,8 +425,13 @@ public sealed class McpServer : IDisposable
             if (!string.IsNullOrEmpty(content))
             {
                 reply.Append(content);
-                await _progress.LogAsync($"generated: {totalTokens} tokens").ConfigureAwait(false);
-                await EmitProgressAsync(progressToken, totalTokens).ConfigureAwait(false);
+
+                // One consistent token source for progress telemetry: the live /slots
+                // decoded count when available, otherwise the SSE usage count.
+                var reported = tracker.DecodedCount > 0 ? tracker.DecodedCount : totalTokens;
+                var elapsed = stopwatch.Elapsed.TotalSeconds;
+                await _progress.LogAsync(FormatGeneratedLine(reported, elapsed, tracker.TokensPerSecond)).ConfigureAwait(false);
+                await EmitProgressAsync(progressToken, reported, elapsed, tracker.TokensPerSecond).ConfigureAwait(false);
             }
         }
 
@@ -457,7 +467,7 @@ public sealed class McpServer : IDisposable
         }
     }
 
-    private async Task EmitProgressAsync(JsonNode? progressToken, int tokens)
+    private async Task EmitProgressAsync(JsonNode? progressToken, int tokens, double elapsedSeconds, double? tokensPerSecond)
     {
         if (progressToken is null)
         {
@@ -473,7 +483,7 @@ public sealed class McpServer : IDisposable
                 ["progressToken"] = CloneId(progressToken) ?? JsonValue.Create(0),
                 ["progress"] = tokens,
                 ["total"] = JsonValue.Create(0),
-                ["message"] = $"generated: {tokens} tokens"
+                ["message"] = FormatGeneratedLine(tokens, elapsedSeconds, tokensPerSecond)
             }
         }).ConfigureAwait(false);
     }

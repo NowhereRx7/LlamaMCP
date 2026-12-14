@@ -41,6 +41,25 @@ internal static class TestSupport
 
     internal static HttpResponseMessage Ok(string body = "") =>
         new(HttpStatusCode.OK) { Content = new StringContent(body) };
+
+    /// <summary>
+    /// Spins until <paramref name="condition"/> holds or <paramref name="timeout"/>
+    /// elapses. Used by stub responders that must let a concurrent background
+    /// poller make progress before answering (telemetry E2E tests).
+    /// </summary>
+    internal static void WaitFor(Func<bool> condition, TimeSpan timeout)
+    {
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        while (!condition())
+        {
+            if (stopwatch.Elapsed > timeout)
+            {
+                throw new TimeoutException($"Condition not met within {timeout}.");
+            }
+
+            Thread.Sleep(5);
+        }
+    }
 }
 
 /// <summary>

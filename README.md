@@ -11,14 +11,14 @@ It uses **no third-party NuGet packages** — just the BCL (`System.Text.Json`, 
 1. **Health pre-check** — every `tools/call` first issues `GET {BaseUrl}/health` with a 3-second timeout.
    - Unreachable or non-success status → returns `isError: true` immediately with: *"llama-server deep reasoner is currently offline. Proceed locally without waiting for it."*
    - HTTP `503` (model still loading) → returns `isError: true` with: *"llama-server is currently loading the model into RAM. Try again shortly or proceed locally."*
-2. **Progress polling** — while the completion runs, `GET {BaseUrl}/slots` is polled every 3 seconds in the background; prefill/generation counts (`prefill: X/Y`, `generated: N tokens`) are appended to `status.log`, and MCP `notifications/progress` are emitted when the client supplies a `_meta.progressToken` (acts as a timeout keepalive for long generations).
+2. **Progress polling** — immediately before the completion POST, a T0 `GET {BaseUrl}/slots` snapshot is taken, then `/slots` is polled every 3 seconds in the background while the completion runs. The tracker identifies which slot is serving this request (single-slot fast path; multi-slot: T0 baseline diffing + `id_task` latching with a prompt-distance tiebreak) and logs `prefill: X/Y` and `generated: N tokens (mm:ss[, R.R tok/s])` lines to `status.log`. MCP `notifications/progress` are emitted when the client supplies a `_meta.progressToken` (acts as a timeout keepalive for long generations); their `message` carries the same generated-progress line.
 3. **Streaming completion** — `POST {BaseUrl}/v1/chat/completions` with `stream: true`; SSE `delta.content` chunks are assembled into the final tool result text.
 
 ## Key features
 
 - **Zero external dependencies** — single-file `net10.0` exe, trivial to deploy.
 - **Graceful degradation** — offline/503 health gate means the local agent is never blocked waiting on a dead remote.
-- **Progress visibility** — `status.log` + MCP progress notifications during long generations.
+- **Progress visibility** — `status.log` + MCP progress notifications during long generations, including elapsed time (`mm:ss`) and live generation speed (`R.R tok/s`), correct under multi-slot `--parallel` backends.
 - **SSE streaming** — token-by-token assembly of the remote reply.
 
 ## Requirements
@@ -122,4 +122,5 @@ Delegates a complex architectural question, root-cause analysis, or code review 
 | `ServerConfig.cs` | JSON-file configuration (`appsettings.json` + CLI override) with generic llama-server defaults. |
 | `appsettings.json` | Shipped default settings; copied next to the published exe. |
 | `McpServer.cs` | JSON-RPC/MCP protocol handler and all HTTP interaction. |
+| `SlotsTracker.cs` | Works out which `/slots` entry serves the current completion (single-slot fast path; multi-slot T0 diffing + `id_task` latching) and computes elapsed time / tokens-per-second telemetry. |
 | `ProgressLogger.cs` | Appends timestamped progress lines to the configured `LogPath`. |

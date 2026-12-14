@@ -121,16 +121,25 @@ public sealed class E2EProtocolTests
 
     // ---------- tools/call happy path ----------
 
-    /// <summary>Stub that answers every request with an SSE completion stream: two content chunks plus [DONE].</summary>
-    private static StubHttpMessageHandler StreamingStub()
+    /// <summary>
+    /// Stub that answers every completion POST with an SSE completion stream
+    /// (two content chunks plus [DONE]) and every other path (T0 snapshot,
+    /// background /slots polls) with <paramref name="nonCompletionBody"/>.
+    /// </summary>
+    private static StubHttpMessageHandler StreamingStub(string nonCompletionBody = "")
     {
-        var sse = "data: {\"choices\":[{\"delta\":{\"content\":\"42\"}}]}\n"
-            + "data: {\"choices\":[{\"delta\":{\"content\":\" is the answer.\"}}]}\n"
+        // Each content chunk also carries the running usage.completion_tokens count,
+        // mirroring how llama-server reports incremental completion usage.
+        var sse = "data: {\"choices\":[{\"delta\":{\"content\":\"42\"}}],\"usage\":{\"completion_tokens\":1}}\n"
+            + "data: {\"choices\":[{\"delta\":{\"content\":\" is the answer.\"}}],\"usage\":{\"completion_tokens\":2}}\n"
             + "data: [DONE]\n\n";
-        return new StubHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
-        {
-            Content = new StreamContent(new MemoryStream(Encoding.UTF8.GetBytes(sse)))
-        });
+        return new StubHttpMessageHandler(request =>
+            request.RequestUri?.AbsolutePath == "/v1/chat/completions"
+                ? new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StreamContent(new MemoryStream(Encoding.UTF8.GetBytes(sse)))
+                }
+                : TestSupport.Ok(nonCompletionBody));
     }
 
     [Fact]
@@ -241,5 +250,96 @@ public sealed class E2EProtocolTests
         var result = response["result"]!.AsObject();
         Assert.True(result["isError"]!.GetValue<bool>());
         Assert.Equal(McpServer.LoadingMessage, result["content"]!.AsArray()[0]!.AsObject()["text"]!.GetValue<string>());
+    }
+
+    // ---------- generation telemetry ----------
+
+    private static string SlotsJson(params JsonObject[] slots) =>
+        new JsonArray(slots.Cast<JsonNode>().ToArray()).ToJsonString();
+
+    private static JsonObject IdleSlot(int id) => new()
+    {
+        ["id"] = id,
+        ["is_processing"] = false,
+        ["id_task"] = -1,
+        ["n_prompt_tokens"] = 12,
+        ["n_prompt_tokens_processed"] = 12,
+        ["next_token"] = new JsonArray(new JsonObject { ["n_decoded"] = 0 })
+    };
+
+    /// <summary>Progress lines matching "generated: N tokens (mm:ss[, rate])" as (tokens, mm:ss time portion).</summary>
+    private static List<(int Tokens, string Time)> GeneratedLines(IReadOnlyList<string> lines) =>
+        lines
+            .Where(l => l.StartsWith("generated: ", StringComparison.Ordinal))
+            .Select(l =>
+            {
+                var rest = l["generated: ".Length..];
+                var open = rest.IndexOf('(');
+                var close = rest.IndexOf(')');
+                // Head looks like "0 tokens " — the count is its leading integer.
+                var head = rest[..open].Trim();
+                var space = head.IndexOf(' ');
+                var tokens = int.Parse(space >= 0 ? head[..space] : head, System.Globalization.CultureInfo.InvariantCulture);
+                var time = rest[(open + 1)..close].Split(',')[0]; // "mm:ss" — drop the optional ", R.R tok/s"
+                return (tokens, time);
+            })
+            .ToList();
+
+    [Fact]
+    public async Task ToolsCall_SingleSlotBackend_EmitsGeneratedProgressLines()
+    {
+        // T0 snapshot (single idle slot) is served to both the T0 fetch and the poller.
+        var progress = new InMemoryProgressLogger();
+        var stub = StreamingStub(SlotsJson(IdleSlot(0)));
+
+        using var server = NewServer(stub, progress, out var stdout);
+        server.SlotsPollInterval = TimeSpan.FromMilliseconds(25);
+
+        await server.HandleLineAsync(TestSupport.MakeToolsCall(1, new JsonObject { ["question"] = "why?" }));
+
+        var response = Assert.Single(TestSupport.ParseLines(stdout));
+        var result = response["result"]!.AsObject();
+        Assert.False(result["isError"]!.GetValue<bool>());
+
+        // Every "generated" line carries the elapsed-time portion; the tracker latches
+        // onto the single slot as soon as it appears in a poll, so lines do arrive
+        // even though the stub reports no generation activity (0 decoded).
+        var generated = GeneratedLines(progress.Entries);
+        Assert.All(generated, g => Assert.Matches(@"^\d{2}:\d{2}$", g.Time));
+
+        // prefill lines (from /slots) accompany the progress lines whenever the
+        // backend reports prompt-token counts.
+        Assert.Contains(progress.Entries, l => l.StartsWith("prefill: ", StringComparison.Ordinal));
+
+        // The background /slots poller queried the endpoint at least once.
+        Assert.Contains(stub.Requests, r => r.Path == "/slots");
+    }
+
+    [Fact]
+    public async Task ToolsCall_ProgressNotifications_EchoGeneratedMessage()
+    {
+        // No backend activity: the SSE usage count is the only token source, so the
+        // notification's progress value must track the per-chunk usage counts (1, then 2).
+        var progress = new InMemoryProgressLogger();
+        var stub = StreamingStub();
+
+        using var server = NewServer(stub, progress, out var stdout);
+        server.SlotsPollInterval = TimeSpan.FromSeconds(5); // keep the poller quiet during this test
+
+        await server.HandleLineAsync(TestSupport.MakeToolsCall(1, new JsonObject { ["question"] = "why?" },
+            meta: new JsonObject { ["progressToken"] = 1 }));
+
+        // stdout carries one notifications/progress line per content chunk plus the final response.
+        var lines = TestSupport.ParseLines(stdout);
+        var response = Assert.Single(lines, l => l.ContainsKey("result"));
+        var result = response["result"]!.AsObject();
+        Assert.False(result["isError"]!.GetValue<bool>());
+        Assert.Equal(2, lines.Count(l => l["method"]?.GetValue<string>() == "notifications/progress"));
+
+        // Progress notifications mirror the same "generated: N tokens (mm:ss...)" lines.
+        var generated = GeneratedLines(progress.Entries);
+        Assert.NotEmpty(generated);
+        Assert.All(generated, g => Assert.Matches(@"^\d{2}:\d{2}$", g.Time));
+        Assert.All(generated, g => Assert.Contains(g.Tokens, new[] { 1, 2 }));
     }
 }
