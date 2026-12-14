@@ -2,7 +2,7 @@ namespace LlamaMCP.Tests;
 
 /// <summary>
 /// Offline unit tests for <see cref="ServerConfig"/>: the constructor normalization
-/// rules and the <see cref="ServerConfig.Load(string[])"/> command-line/config-file
+/// rules and the <see cref="ServerConfig.Load(string[], string?)"/> command-line/config-file
 /// handling. Each test that touches disk uses a temp file it owns and cleans up.
 /// </summary>
 public sealed class ServerConfigTests : IDisposable
@@ -39,6 +39,7 @@ public sealed class ServerConfigTests : IDisposable
     // ---------- Constructor ----------
 
     [Fact]
+    [Trait("Category", "Unit")]
     public void Ctor_TrimsTrailingSlashFromBaseUrl()
     {
         var cfg = new ServerConfig("http://localhost:8080/", "m", "status.log");
@@ -47,6 +48,7 @@ public sealed class ServerConfigTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Unit")]
     public void Ctor_TrimsMultipleTrailingSlashes()
     {
         var cfg = new ServerConfig("http://localhost:8080///", "m", "status.log");
@@ -55,6 +57,7 @@ public sealed class ServerConfigTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Unit")]
     public void Ctor_PreservesModelAndLogPath()
     {
         var cfg = new ServerConfig("http://localhost:8080", "my-model", "my-status.log");
@@ -66,13 +69,15 @@ public sealed class ServerConfigTests : IDisposable
     // ---------- Load: argument parsing ----------
 
     [Fact]
-    public void Load_NoArgs_UsesDefaults_WhenNoConfigFileBesideExecutable()
+    [Trait("Category", "Unit")]
+    public void Load_NoArgs_UsesDefaults_WhenNoConfigFileInBaseDirectory()
     {
-        // The test output directory does not ship an appsettings.json, so the
-        // built-in generic defaults apply.
-        Assert.False(File.Exists(ServerConfig.DefaultConfigPath));
+        // A base directory that does not exist guarantees the appsettings.json
+        // lookup misses, so the built-in generic defaults apply — isolated from
+        // the real appsettings.json copied next to the test executable.
+        var missingBase = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
 
-        var cfg = ServerConfig.Load(Array.Empty<string>());
+        var cfg = ServerConfig.Load([], missingBase);
 
         Assert.Equal(ServerConfig.DefaultBaseUrl, cfg.BaseUrl);
         Assert.Equal(ServerConfig.DefaultModel, cfg.Model);
@@ -80,6 +85,7 @@ public sealed class ServerConfigTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Unit")]
     public void Load_ExplicitConfigFile_AppliesValues()
     {
         var path = WriteTempConfig("""{"baseUrl": "http://remote:9090/", "model": "big", "logPath": "custom.log"}""");
@@ -96,6 +102,7 @@ public sealed class ServerConfigTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Unit")]
     public void Load_ConfigEqualsSyntax_Works()
     {
         var path = WriteTempConfig("""{"baseUrl": "http://remote:1", "model": "m1"}""");
@@ -107,6 +114,7 @@ public sealed class ServerConfigTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Unit")]
     public void Load_PositionalSyntax_Works()
     {
         var path = WriteTempConfig("""{"baseUrl": "http://remote:2", "model": "m2"}""");
@@ -117,6 +125,7 @@ public sealed class ServerConfigTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Unit")]
     public void Load_MissingExplicitConfigFile_Throws()
     {
         var missing = Path.Combine(Path.GetTempPath(), $"llamamcp-missing-{Guid.NewGuid():N}.json");
@@ -126,12 +135,14 @@ public sealed class ServerConfigTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Unit")]
     public void Load_ConfigFlagWithoutValue_Throws()
     {
         Assert.Throws<ServerConfigException>(() => ServerConfig.Load(["--config"]));
     }
 
     [Fact]
+    [Trait("Category", "Unit")]
     public void Load_InvalidJsonConfigFile_Throws()
     {
         var path = WriteTempConfig("this is not json {{{");
@@ -141,6 +152,7 @@ public sealed class ServerConfigTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Unit")]
     public void Load_MissingOptionalKeys_FallsBackToDefaults()
     {
         var path = WriteTempConfig("""{"model": "only-model-set"}""");
@@ -153,6 +165,7 @@ public sealed class ServerConfigTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Unit")]
     public void Load_EmptyStringValues_FallBackToDefaults()
     {
         var path = WriteTempConfig("""{"baseUrl": "", "model": "  "}""");
@@ -164,6 +177,7 @@ public sealed class ServerConfigTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Unit")]
     public void Load_IgnoresUnrelatedArguments()
     {
         var path = WriteTempConfig("""{"baseUrl": "http://remote:3", "model": "m3"}""");
@@ -174,6 +188,7 @@ public sealed class ServerConfigTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Unit")]
     public void Load_RelativeLogPath_ResolvesAgainstExecutableDirectory()
     {
         var path = WriteTempConfig("""{"logPath": "relative/status.log"}""");
@@ -186,6 +201,7 @@ public sealed class ServerConfigTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Unit")]
     public void Load_AbsoluteLogPath_IsKeptAsIs()
     {
         var logPath = Path.Combine(Path.GetTempPath(), $"llamamcp-abs-{Guid.NewGuid():N}.log");

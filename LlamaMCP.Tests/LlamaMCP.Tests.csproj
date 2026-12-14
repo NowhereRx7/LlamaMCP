@@ -19,22 +19,20 @@
   </ItemGroup>
 
   <!--
-    Keep the app's runtime appsettings.json out of the test output directory.
-    The test project references the app project, whose appsettings.json is marked
-    CopyToOutputDirectory; the SDK's ProjectReference copy pipeline rides that file
-    into the test bin, where ServerConfig's "config file next to the executable"
-    lookup would find it and break
-    ServerConfigTests.Load_NoArgs_UsesDefaults_WhenNoConfigFileBesideExecutable.
-
-    The reference copy pipeline is not interceptable via None/Content item edits in
-    this project (the file isn't one of *this* project's items), so delete it from
-    the output directory right after the build instead. This is deterministic: the
-    file is removed on every build, before tests run.
+    The app's runtime appsettings.json is intentionally copied into the test output
+    directory via the explicit link below: ProjectReference does not propagate content
+    files, so the file is linked in directly. Tests tagged [Trait("Category", "Live")]
+    call ServerConfig.Load([]) and read this single file from AppContext.BaseDirectory.
+    Offline unit tests that need a missing-config scenario stay isolated by passing an
+    explicit non-existent base directory to ServerConfig.Load instead of relying on
+    the file's absence from the test output.
   -->
-  <Target Name="LlamaMcpRemoveAppsettingsFromTestOutput" AfterTargets="Build">
-    <Delete Files="$(OutDir)appsettings.json" />
-    <Delete Files="$(OutDir)appsettings.*.json" />
-  </Target>
+
+  <ItemGroup>
+    <!-- Guarded: appsettings.json is gitignored (may contain secrets); a fresh clone
+         without it still builds, and Live tests then fall back to built-in defaults. -->
+    <None Include="..\LlamaMCP\appsettings.json" Link="appsettings.json" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\LlamaMCP\appsettings.json')" />
+  </ItemGroup>
 
   <ItemGroup>
     <Using Include="Xunit" />

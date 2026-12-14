@@ -41,6 +41,7 @@ public sealed class SlotsTrackerTests
     // ---------- Single-slot fast path ----------
 
     [Fact]
+    [Trait("Category", "Unit")]
     public void SingleSlot_T0FastPath_TracksSoleSlotOnEveryPoll()
     {
         // T0 shows exactly one (idle) slot: no diffing needed — it is tracked directly.
@@ -64,6 +65,7 @@ public sealed class SlotsTrackerTests
     }
 
     [Fact]
+    [Trait("Category", "Unit")]
     public void NoBaseline_LatchesOntoFirstProcessingSlot()
     {
         // T0 fetch failed (null body): the tracker still latches once a slot shows activity.
@@ -85,6 +87,7 @@ public sealed class SlotsTrackerTests
     // ---------- Multi-slot diffing + latching ----------
 
     [Fact]
+    [Trait("Category", "Unit")]
     public void MultiSlot_LatchesOntoSlotThatLightsUpAfterT0()
     {
         // Slot 0 is already busy at T0; our request lights up slot 1.
@@ -109,6 +112,7 @@ public sealed class SlotsTrackerTests
     }
 
     [Fact]
+    [Trait("Category", "Unit")]
     public void MultiSlot_AllBusyAtT0_LatchesWhenASlotFlipsToANewIdTask()
     {
         // Every slot is busy at T0: diffing must fall back to id_task changes.
@@ -125,6 +129,7 @@ public sealed class SlotsTrackerTests
         Assert.Equal(9, lit.Value.TaskId);
     }
     [Fact]
+    [Trait("Category", "Unit")]
     public void MultiSlot_MultipleLit_PicksClosestPromptTokens()
     {
         var tracker = new SlotsTracker(estimatedPromptTokens: 100, SlotBody(
@@ -150,6 +155,7 @@ public sealed class SlotsTrackerTests
     }
 
     [Fact]
+    [Trait("Category", "Unit")]
     public void MultiSlot_NoChangeYet_ReportsNothing()
     {
         var tracker = new SlotsTracker(50, SlotBody(Slot(0, false, -1), Slot(1, false, -1)));
@@ -170,6 +176,7 @@ public sealed class SlotsTrackerTests
     [InlineData("[]")]
     [InlineData("{}")]
     [InlineData("[1,2,3]")]
+    [Trait("Category", "Unit")]
     public void MalformedBodies_AreTolerated(string? body)
     {
         var tracker = new SlotsTracker(10, t0Body: body);
@@ -180,6 +187,7 @@ public sealed class SlotsTrackerTests
     }
 
     [Fact]
+    [Trait("Category", "Unit")]
     public void LatchedSlotDisappears_ReportsNothingGracefully()
     {
         var tracker = new SlotsTracker(10, SlotBody(Slot(0, false, -1), Slot(1, false, -1)));
@@ -193,6 +201,7 @@ public sealed class SlotsTrackerTests
     // ---------- Telemetry properties + payload quirks ----------
 
     [Fact]
+    [Trait("Category", "Unit")]
     public void TelemetryProperties_ReflectLatestObservation()
     {
         var tracker = new SlotsTracker(10, t0Body: null);
@@ -209,6 +218,7 @@ public sealed class SlotsTrackerTests
     }
 
     [Fact]
+    [Trait("Category", "Unit")]
     public void ExtractsDecodedCount_FromTopLevelFallback_AndExposesPrefillCounts()
     {
         var tracker = new SlotsTracker(10, t0Body: null);
@@ -235,6 +245,7 @@ public sealed class SlotsTrackerTests
     }
 
     [Fact]
+    [Trait("Category", "Unit")]
     public void ExtractDecodedCount_PrefersNestedOverTopLevel()
     {
         var slot = new JsonObject

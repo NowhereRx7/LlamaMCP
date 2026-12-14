@@ -45,11 +45,13 @@ public sealed class ServerConfig
     /// <summary>
     /// Loads configuration from the file selected by <paramref name="args">command-line arguments</paramref>:
     /// <c>--config &lt;path&gt;</c>, <c>-c &lt;path&gt;</c>, <c>--config=&lt;path&gt;</c>, or a single positional
-    /// file path. Without arguments, <c>appsettings.json</c> beside the executable is used; if that file
+    /// file path. Without arguments, <c>appsettings.json</c> in <paramref name="baseDirectory"/>
+    /// (defaults to <see cref="AppContext.BaseDirectory"/>) is used; if that file
     /// does not exist, built-in generic defaults are used. A missing explicitly requested config throws.
     /// </summary>
-    public static ServerConfig Load(string[] args)
+    public static ServerConfig Load(string[] args, string? baseDirectory = null)
     {
+        var baseDir = baseDirectory ?? AppContext.BaseDirectory;
         string? configPath = null;
 
         for (var i = 0; i < args.Length; i++)
@@ -78,7 +80,7 @@ public sealed class ServerConfig
 
         if (configPath is null)
         {
-            configPath = DefaultConfigPath;
+            configPath = Path.Combine(baseDir, "appsettings.json");
             if (!File.Exists(configPath))
             {
                 return new ServerConfig(DefaultBaseUrl, DefaultModel, DefaultLogPath);
@@ -93,7 +95,7 @@ public sealed class ServerConfig
         return new ServerConfig(
             Pick(file.BaseUrl, DefaultBaseUrl),
             Pick(file.Model, DefaultModel),
-            ResolveLogPath(Pick(file.LogPath, DefaultLogPath)));
+            ResolveLogPath(Pick(file.LogPath, DefaultLogPath), baseDir));
     }
 
     private sealed class ConfigFile
@@ -126,8 +128,8 @@ public sealed class ServerConfig
     private static string Pick(string? value, string fallback) =>
         string.IsNullOrWhiteSpace(value) ? fallback : value.Trim();
 
-    /// <summary>Relative log paths are resolved against the executable's directory.</summary>
-    private static string ResolveLogPath(string logPath)
+    /// <summary>Relative log paths are resolved against the base directory.</summary>
+    private static string ResolveLogPath(string logPath, string baseDirectory)
     {
         if (Path.IsPathRooted(logPath))
         {
@@ -138,6 +140,6 @@ public sealed class ServerConfig
         // preserves them verbatim, yielding mixed-separator paths. Normalize to the
         // platform separator so the resolved LogPath is consistent.
         var normalized = logPath.Replace('/', Path.DirectorySeparatorChar);
-        return Path.Combine(AppContext.BaseDirectory, normalized);
+        return Path.Combine(baseDirectory, normalized);
     }
 }

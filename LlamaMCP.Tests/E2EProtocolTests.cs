@@ -25,6 +25,7 @@ public sealed class E2EProtocolTests
     // ---------- Handshake ----------
 
     [Fact]
+    [Trait("Category", "Unit")]
     public async Task Initialize_ReturnsServerInfoAndProtocolVersion()
     {
         var progress = new InMemoryProgressLogger();
@@ -42,6 +43,7 @@ public sealed class E2EProtocolTests
     }
 
     [Fact]
+    [Trait("Category", "Unit")]
     public async Task InitializedNotification_ProducesNoOutput()
     {
         var progress = new InMemoryProgressLogger();
@@ -53,6 +55,7 @@ public sealed class E2EProtocolTests
     }
 
     [Fact]
+    [Trait("Category", "Unit")]
     public async Task ToolsList_ExposesSingleConsultTool()
     {
         var progress = new InMemoryProgressLogger();
@@ -70,6 +73,7 @@ public sealed class E2EProtocolTests
     }
 
     [Fact]
+    [Trait("Category", "Unit")]
     public async Task UnknownMethod_WithId_ReturnsMethodNotFound()
     {
         var progress = new InMemoryProgressLogger();
@@ -82,6 +86,7 @@ public sealed class E2EProtocolTests
     }
 
     [Fact]
+    [Trait("Category", "Unit")]
     public async Task MalformedJson_ReturnsParseError()
     {
         var progress = new InMemoryProgressLogger();
@@ -94,6 +99,7 @@ public sealed class E2EProtocolTests
     }
 
     [Fact]
+    [Trait("Category", "Unit")]
     public async Task NonObjectRequest_ReturnsInvalidRequest()
     {
         var progress = new InMemoryProgressLogger();
@@ -106,6 +112,7 @@ public sealed class E2EProtocolTests
     }
 
     [Fact]
+    [Trait("Category", "Unit")]
     public async Task BlankAndBomLines_AreTolerated()
     {
         var progress = new InMemoryProgressLogger();
@@ -143,6 +150,7 @@ public sealed class E2EProtocolTests
     }
 
     [Fact]
+    [Trait("Category", "Unit")]
     public async Task ToolsCall_EmptyQuestion_ReturnsIsErrorWithoutBackendCall()
     {
         var stub = new StubHttpMessageHandler(_ => TestSupport.Ok());
@@ -159,6 +167,7 @@ public sealed class E2EProtocolTests
     }
 
     [Fact]
+    [Trait("Category", "Unit")]
     public async Task ToolsCall_HappyPath_ForwardsQuestionAndReturnsContent()
     {
         var stub = StreamingStub();
@@ -189,6 +198,7 @@ public sealed class E2EProtocolTests
     }
 
     [Fact]
+    [Trait("Category", "Unit")]
     public async Task ToolsCall_UnknownToolName_ReturnsInvalidParams()
     {
         var stub = StreamingStub();
@@ -206,6 +216,7 @@ public sealed class E2EProtocolTests
     // ---------- tools/call error paths ----------
 
     [Fact]
+    [Trait("Category", "Unit")]
     public async Task ToolsCall_MissingQuestion_ReturnsIsError()
     {
         var stub = new StubHttpMessageHandler(_ => TestSupport.Ok());
@@ -222,6 +233,7 @@ public sealed class E2EProtocolTests
     }
 
     [Fact]
+    [Trait("Category", "Unit")]
     public async Task ToolsCall_BackendUnreachable_ReturnsOfflineMessage()
     {
         var stub = new StubHttpMessageHandler(_ => throw new HttpRequestException("connection refused"));
@@ -237,6 +249,7 @@ public sealed class E2EProtocolTests
     }
 
     [Fact]
+    [Trait("Category", "Unit")]
     public async Task ToolsCall_BackendReturns503_ReturnsLoadingMessage()
     {
         var stub = new StubHttpMessageHandler(_ =>
@@ -286,6 +299,7 @@ public sealed class E2EProtocolTests
             .ToList();
 
     [Fact]
+    [Trait("Category", "Unit")]
     public async Task ToolsCall_SingleSlotBackend_EmitsGeneratedProgressLines()
     {
         // T0 snapshot (single idle slot) is served to both the T0 fetch and the poller.
@@ -316,6 +330,7 @@ public sealed class E2EProtocolTests
     }
 
     [Fact]
+    [Trait("Category", "Unit")]
     public async Task ToolsCall_ProgressNotifications_EchoGeneratedMessage()
     {
         // No backend activity: the SSE usage count is the only token source, so the

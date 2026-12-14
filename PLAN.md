@@ -1,7 +1,8 @@
 # PLAN — LlamaMCP
 
-Status: **47/47 non-live tests passing**, clean build, zero warnings.
-Full run: `dotnet test E:\LlamaMCP\LlamaMCP.Tests\LlamaMCP.Tests.csproj -c Debug --filter "Category!=Live"`
+Status: **47/47 offline tests + 3/3 Live tests passing** (verified 2026-12-14 against `http://s-r815.otfs:11434`), clean build, zero warnings.
+- Offline (default, no backend needed): `dotnet test E:\LlamaMCP\LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category!=Live"`
+- Live (needs reachable llama-server): `dotnet test E:\LlamaMCP\LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category=Live"` — takes ~3.5 min; the backend is slow to answer, **not hung** when it looks idle.
 
 ## Notes
 
@@ -9,6 +10,21 @@ Full run: `dotnet test E:\LlamaMCP\LlamaMCP.Tests\LlamaMCP.Tests.csproj -c Debug
   copy retained on disk) and added to `.gitignore`. Reason: appsettings.json will now contain
   actual configuration for local network testing (secrets), so it must not be committed.
   If a fresh clone needs the file, recreate it locally from the sample in `README.md`.
+
+## DONE: Unit/Live test-suite split + real config loading in tests
+
+- `ServerConfig.Load` gained an optional `baseDirectory` parameter (default `AppContext.BaseDirectory`),
+  so tests can load config from an arbitrary directory; the "no config file" test now points at a
+  non-existent temp directory instead of relying on the output dir contents.
+- `LlamaMCP.Tests.csproj` links the app's real `appsettings.json` into the test output
+  (`None` + `Link` + `CopyToOutputDirectory`, guarded with `Condition="Exists(...)"` because the file
+  is gitignored and may not exist on a fresh clone). `ProjectReference` does **not** flow content
+  files across projects — the explicit link is required.
+- Every test class carries `[Trait("Category", ...)]`: `Unit` (47 tests, offline/deterministic) or
+  `Live` (3 tests in `LiveServerTests.cs`, require a reachable llama-server at the configured BaseUrl).
+- `LiveFactAttribute.cs` (env-var gate) deleted — the trait filter supersedes it.
+- Live tests exercise the real backend end-to-end: `/health`, `/slots`, and a full
+  `consult_deep_reasoner` MCP `tools/call` round trip through `McpServer` over stdio.
 
 ## DONE: multi-slot `/slots` progress polling + live telemetry
 
@@ -99,7 +115,7 @@ stamps timestamps, so telemetry only changes the message strings built in `McpSe
   echoing `$LASTEXITCODE`; the harness exit-code field is unreliable. When batching commands, only the final
   terminal screen is visible.
 - Test stack: xUnit 2.9.3 + Microsoft.NET.Test.Sdk 17.14.1 (test-only). The app project must keep **zero
-  third-party runtime NuGet dependencies** (BCL only). 47 non-live tests total; `LiveFactAttribute.cs` gates
-  tests that need a live llama-server backend.
+  third-party runtime NuGet dependencies** (BCL only). Tests are split by `[Trait("Category", ...)]`:
+  47 `Unit` (offline) + 3 `Live` (require a reachable llama-server; see `LiveServerTests.cs`).
 - `README.md` (`E:\LlamaMCP\README.md`) is the spec source of truth for config behavior; keep it in sync.
 - The original prompt/spec text is not saved in the repo — consider adding it (e.g. `PROMPT.md`).
