@@ -25,6 +25,11 @@ Status: **47/47 offline tests + 3/3 Live tests passing** (verified 2026-12-14 ag
 - `LiveFactAttribute.cs` (env-var gate) deleted — the trait filter supersedes it.
 - Live tests exercise the real backend end-to-end: `/health`, `/slots`, and a full
   `consult_deep_reasoner` MCP `tools/call` round trip through `McpServer` over stdio.
+- **Constraint: the s-r815 backend model is HUGE and slow.** Live payloads stay minimal —
+  short question, no context, `max_tokens: 64`, thinking off — and the suite contains exactly
+  one generation-triggering call (the other two Live tests are plain GETs). The generation
+  test is additionally bounded by a 10-minute guard so a stalled backend fails instead of
+  hanging. Keep any new Live test equally cheap.
 
 ## DONE: multi-slot `/slots` progress polling + live telemetry
 
