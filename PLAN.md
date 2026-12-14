@@ -3,6 +3,66 @@
 Status: **28/28 tests passing**, clean build, zero warnings.
 Full run: `dotnet test E:\LlamaMCP\LlamaMCP.Tests\LlamaMCP.Tests.csproj -c Debug --no-restore`
 
+## Planned: multi-slot `/slots` progress polling + live telemetry (NOT started — do not implement until go-ahead)
+
+Goal: the `/slots` polling in `E:\LlamaMCP\LlamaMCP\McpServer.cs` must support both single-slot
+(`--parallel 1`) and multi-slot (`--parallel > 1`) `llama-server` instances and log live
+generation speed and elapsed time. `ProgressLogger.cs` likely needs **no change**:
+`IProgressLogger.LogAsync(string)` carries free-form text and `FileProgressLogger` already
+stamps timestamps, so telemetry only changes the message strings built in `McpServer.cs`.
+
+### 1. Before/after slot discovery with single-slot fast path
+- Immediately before sending `POST {BaseUrl}/v1/chat/completions`, issue a quick
+  `GET {BaseUrl}/slots` snapshot (**T0**).
+- **Single-slot fast path:** if the T0 array `GetArrayLength() == 1`, bypass all diffing/latching
+  and read slot `0` directly on every subsequent poll (matches current behavior).
+- **Multi-slot path (`slots.GetArrayLength() > 1`):**
+  - Record each T0 slot's `id`, `is_processing` (bool, or `state != 0`), and `id_task` (int).
+  - During the 3s poll loop, until a slot is latched, find slots that lit up vs T0
+    (`is_processing` false→true, OR `id_task` changed to a value not seen in T0):
+    - **1 lit** → latch its `id_task` (and slot `id`).
+    - **Multiple lit** → pick the newly active slot whose `n_prompt_tokens` is closest to
+      `((question?.Length ?? 0) + (context?.Length ?? 0)) / 4`; latch its `id_task`.
+    - **0 changed yet** (e.g., all slots busy at T0) → keep checking against T0 on subsequent
+      polls until one flips to a new `id_task`.
+  - Once latched, match the slot with that exact `id_task` on every poll until completion.
+    If `/slots` fails or no slot matches, skip progress reporting gracefully — never fail the
+    completion request.
+
+### 2. Elapsed time & live tokens/sec telemetry
+- Start a `System.Diagnostics.Stopwatch` when the completion request begins.
+- Generated tokens: keep `next_token[0].n_decoded` first, falling back to top-level `n_decoded`
+  (existing `McpServer.ExtractDecodedCount`).
+- Live speed: `tokens/sec` = delta in `n_decoded` / elapsed seconds since the previous poll
+  (or since active generation start).
+- Include elapsed `mm:ss` and `tok/s` in both `status.log` (via `IProgressLogger`) and MCP
+  `notifications/progress` messages (`McpServer.EmitProgressAsync`).
+
+### 3. Constraints & verification
+- App project stays `net10.0` with **zero third-party NuGet packages** (BCL only — `Stopwatch`
+  is BCL, fine).
+- Update/add `LlamaMCP.Tests` coverage: single-slot (`slots.Length == 1`) fast path; multi-slot
+  Before/After diffing + `id_task` latching when slot 0 is already busy at T0 and slot 1 lights up.
+- `dotnet build` + `dotnet test` must pass cleanly before finishing (baseline today: 28/28).
+- Keep `README.md` in sync with any progress-message/protocol changes (spec source of truth).
+
+### Implementation notes / decision points (grounded in current code)
+- `ExecuteToolCallAsync` starts `PollSlotsAsync` *before* `CompleteStreamingAsync` sends the POST.
+  T0 must be taken immediately before the POST — either in `ExecuteToolCallAsync` between the
+  health check and poller start, or inside `CompleteStreamingAsync` right before `_http.SendAsync`.
+- `PollSlotsAsync(CancellationToken)` must grow to receive the prompt-size heuristic
+  (`question`/`context` lengths) for the multi-slot tiebreak.
+- Latch state (`id_task` + slot `id`) persists across poll iterations — loop-local state in
+  `PollSlotsAsync`, or a small extracted tracker type.
+- **Test determinism:** the poller runs concurrently with the SSE completion, so timing-based
+  assertions can flake (existing `ToolsCall_HappyPath...` already notes interleaving). Consider
+  extracting the diff/latch logic into an internal, sequentially testable helper (e.g.,
+  `SlotsTracker`) and/or making `SlotsPollInterval` injectable for tests.
+- Existing quirk (out of scope unless wanted): `CompleteStreamingAsync` logs
+  `generated: {totalTokens} tokens` where `totalTokens` only updates from `usage.completion_tokens`
+  — chunk-level lines show 0 without usage; telemetry work should pick one consistent token source.
+- tok/s guards: skip or zero when the inter-poll delta is 0; format elapsed as `mm:ss`.
+
 ## Open follow-ups (not blocking)
 
 - Confirm `E:\LlamaMCP\publish\` reflects the final build
