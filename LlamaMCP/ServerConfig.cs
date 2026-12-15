@@ -20,11 +20,17 @@ public sealed class ServerConfig
     public const string DefaultBaseUrl = "http://localhost:8080";
     public const string DefaultModel = "default";
 
-    public ServerConfig(string baseUrl, string model, string logPath)
+    public const string DefaultToolDescription =
+        "Delegate a complex or time-consuming prompt to a secondary LLM server. Runs asynchronously in the background.";
+    public const int DefaultWaitTimeoutSeconds = 900;
+
+    public ServerConfig(string baseUrl, string model, string logPath, string? toolDescription = null, int waitTimeoutSeconds = DefaultWaitTimeoutSeconds)
     {
         BaseUrl = baseUrl.TrimEnd('/');
         Model = model;
         LogPath = logPath;
+        ToolDescription = string.IsNullOrWhiteSpace(toolDescription) ? DefaultToolDescription : toolDescription.Trim();
+        WaitTimeoutSeconds = waitTimeoutSeconds < 1 ? 1 : waitTimeoutSeconds;
     }
 
     /// <summary>Root URL of the llama-server / OpenAI-compatible API (no trailing slash).</summary>
@@ -35,6 +41,15 @@ public sealed class ServerConfig
 
     /// <summary>File path where timestamped progress lines are appended.</summary>
     public string LogPath { get; }
+
+    /// <summary>Description advertised for the <c>start</c> tool in <c>tools/list</c>.</summary>
+    public string ToolDescription { get; }
+
+    /// <summary>
+    /// Maximum seconds <c>result(wait=true)</c> blocks waiting for the running job.
+    /// Always at least 1 (clamped in the constructor).
+    /// </summary>
+    public int WaitTimeoutSeconds { get; }
 
     /// <summary>Default configuration file location: <c>appsettings.json</c> beside the executable.</summary>
     public static string DefaultConfigPath => Path.Combine(AppContext.BaseDirectory, "appsettings.json");
@@ -95,7 +110,9 @@ public sealed class ServerConfig
         return new ServerConfig(
             Pick(file.BaseUrl, DefaultBaseUrl),
             Pick(file.Model, DefaultModel),
-            ResolveLogPath(Pick(file.LogPath, DefaultLogPath), baseDir));
+            ResolveLogPath(Pick(file.LogPath, DefaultLogPath), baseDir),
+            Pick(file.ToolDescription, DefaultToolDescription),
+            file.WaitTimeoutSeconds ?? DefaultWaitTimeoutSeconds);
     }
 
     private sealed class ConfigFile
@@ -103,6 +120,8 @@ public sealed class ServerConfig
         public string? BaseUrl { get; set; }
         public string? Model { get; set; }
         public string? LogPath { get; set; }
+        public string? ToolDescription { get; set; }
+        public int? WaitTimeoutSeconds { get; set; }
     }
 
     private static ConfigFile ReadFile(string path)

@@ -58,6 +58,10 @@ internal sealed class SlotsTracker
 
     private int _decodedCount;
     private double? _tokensPerSecond;
+    private int _processed;
+    private int _total;
+    private bool _hasProcessed;
+    private bool _hasTotal;
     private int _lastDecodedSample;
     private double _lastElapsedSeconds;
     private bool _hasLastSample;
@@ -119,6 +123,30 @@ internal sealed class SlotsTracker
             }
         }
     }
+
+    /// <summary>Prompt tokens processed so far from the most recent observation; null when not reported.</summary>
+    public int? PrefillProcessed
+    {
+        get
+        {
+            lock (_baseline)
+            {
+                return _hasProcessed ? _processed : null;
+            }
+        }
+    }
+
+    /// <summary>Total prompt tokens from the most recent observation; null when not reported.</summary>
+    public int? PrefillTotal
+    {
+        get
+        {
+            lock (_baseline)
+            {
+                return _hasTotal ? _total : null;
+            }
+        }
+    }
     /// <summary>
     /// Processes one /slots snapshot. Returns telemetry for the tracked slot, or
     /// null when the body is unparseable/empty or the tracked slot isn't present
@@ -144,6 +172,10 @@ internal sealed class SlotsTracker
         lock (_baseline)
         {
             _decodedCount = decoded;
+            _processed = TryGetInt(tracked["n_prompt_tokens_processed"], out var processedValue) ? processedValue : 0;
+            _hasProcessed = tracked.ContainsKey("n_prompt_tokens_processed");
+            _total = TryGetInt(tracked["n_prompt_tokens"], out var totalValue) ? totalValue : 0;
+            _hasTotal = tracked.ContainsKey("n_prompt_tokens");
 
             if (_hasLastSample)
             {
