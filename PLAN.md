@@ -57,7 +57,7 @@ Do NOT collapse into a single tool with an `action` param.
       the job finishes or is cancelled — never sit out the full timeout needlessly. Payload carries
       telemetry: elapsed `mm:ss` + generated tokens/sec alongside the completion text
       (`FormatGeneratedLine` already formats both for status.log); timeout text includes the last
-      known telemetry.
+      known telemetry. Design finalized 2026-12-14 — see "Design notes" below; no source edits yet.
 - [ ] **`cancel()`**: zero args; cancels the in-flight generation through its
       `CancellationTokenSource`; a waiting `result(wait=true)` unblocks immediately.
 - [ ] **Tests** (`LlamaMCP.Tests`): overlap-rejection, early-unblock (`start` → `result(wait=false)`
@@ -69,6 +69,61 @@ Do NOT collapse into a single tool with an `action` param.
       the client config sample's `alwaysAllow` from `["consult_deep_reasoner"]` to the new tool names.
 - [ ] `dotnet build` + `dotnet test --filter "Category!=Live"` clean, then re-run Live suite; commit
       with a brief imperative message (stage specific files; appsettings.json is gitignored).
+
+### Design notes — `result(job_id, wait)` (finalized 2026-12-14; implementation not started)
+
+All anchors verified against the on-disk `McpServer.cs` (747 lines; line refs below are 1-based).
+Execute in this order:
+
+- **`JobState`** (McpServer.cs:472-486): add `Task? GenerationTask`, `SlotsTracker? Tracker`,
+  `Stopwatch? Stopwatch`, `double ElapsedSeconds` (XML-documented like the existing props).
+- **`HandleStartAsync`** (:373-378): build the generation task *before* registering the job and
+  assign `job.GenerationTask` inside the same `_jobsGate` lock as `_jobs[job.Id]`/`_runningJob`, so a
+  result lookup can never observe a registered job without its task. Replaces the discarded
+  `_ = Task.Run(...)`.
+- **`RunGenerationJobAsync`** (:398-444): publish `job.Tracker`/`job.Stopwatch` under `_jobsGate`
+  right after `CreateSlotsTrackerAsync` + `Stopwatch.StartNew()`; in the terminal lock block also
+  freeze `job.ElapsedSeconds = stopwatch.Elapsed.TotalSeconds`.
+- **Dispatch** (`ExecuteToolCallAsync` :260-264): add a `ResultToolName` branch → `HandleResultAsync`
+  right after the `start` branch (before the legacy `consult_deep_reasoner` path).
+- **`HandleResultAsync`**: missing/blank `job_id` → isError `"Missing required argument 'job_id'."`
+  with zero backend calls; unknown id → isError `$"Unknown job_id: {jobId}"`; parse `wait` as
+  `p?["arguments"]?["wait"]?.GetValue<bool>() ?? false` (same convention as `enable_thinking`).
+  `wait=true` → `Task.WhenAny(job.GenerationTask, Task.Delay(TimeSpan.FromSeconds(_config.WaitTimeoutSeconds)))`;
+  delay wins → timeout payload (isError: true — matches the Busy precedent); otherwise best-effort
+  `await generationTask` in try/catch, then snapshot. `wait=false` → immediate snapshot. Snapshot
+  reads job fields directly (settle writes happen in one lock acquisition; tearing is self-healing).
+- **Payloads** (JSON text inside `ToolResult` content, mirroring the start payload precedent):
+  snapshot `{status, job_id, telemetry}` + `output` (completed) / `error` (failed); timeout
+  `{status:"timeout", job_id, telemetry, next_action}`. `telemetry` =
+  `FormatGeneratedLine(tracker?.DecodedCount ?? 0, elapsed, tracker?.TokensPerSecond)`; elapsed is
+  live via `job.Stopwatch?.Elapsed.TotalSeconds` while running, frozen `job.ElapsedSeconds` once
+  settled. Telemetry test regex: `^generated: \d+ tokens \(\d{2}:\d{2}(, \d+(\.\d+)? tok\/s)?\)$`.
+- **Doc-comment cleanup**: `HandleStartAsync` (:324-331) calls the result tool "a later checklist
+  item" and `GetJobStatus`/`GetJobOutput` (:446-469) say "until the result tool surfaces jobs" —
+  both go stale; keep the seams (E2E tests use them at E2EProtocolTests.cs:422-423,470-471), reword.
+- **Tests** (E2EProtocolTests.cs, new "result tool" section after the start-tool section):
+  1. unknown job_id → isError, `Assert.Empty(stub.Requests)`;
+  2. missing job_id → isError, no backend calls;
+  3. gated-stub lifecycle (mirror `Start_WhileJobInFlight_RejectsDuplicateWithBusyMessage`'s gate):
+     wait=false while gated → status "running" + telemetry-format assert; release gate →
+     `TestSupport.WaitFor(status == "completed")` → wait=false again → "completed" + output
+     "42 is the answer." + telemetry;
+  4. gated stub, wait=true: assert the call is still blocked after a short `Task.WhenAny` delay,
+     `gate.SetResult()`, await it → completed payload (filter stdout lines by id);
+  5. timeout: config `waitTimeoutSeconds: 1` (ctor clamps <1), never-released gate → wait=true
+     answers within a ~5s bound with status "timeout" + telemetry; then release the gate and
+     `WaitFor` completion for clean teardown.
+- **No Live-test change** for this item (preserves the "exactly one generation-triggering call" rule;
+  the Live consult test still drives the legacy sync tool).
+- **Forward-compat for `cancel` (next item)**: it will add a per-job `CancellationTokenSource` and
+  thread a token through `CompleteStreamingAsync` (currently takes none); the result WhenAny then
+  gains the cancel signal. Nothing in the result design blocks that.
+
+Resolved non-issues (don't re-investigate): no `TryGetBoolean`/`TryGetInt` helpers exist anywhere in
+the repo (an earlier note claiming McpServer.cs:426-427 used them was wrong — those lines are the
+poller await). Tooling quirk: unbounded `read_files` truncates this 747-line file at ~490 lines for
+display; ranged reads (`start_line`/`end_line`) return true content — use ranges for big files.
 
 ## Open follow-ups (not blocking)
 - Confirm `E:\LlamaMCP\publish\` reflects the final build
