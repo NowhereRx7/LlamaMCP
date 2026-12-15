@@ -56,7 +56,7 @@ public sealed class E2EProtocolTests
 
     [Fact]
     [Trait("Category", "Unit")]
-    public async Task ToolsList_ExposesSingleConsultTool()
+    public async Task ToolsList_ExposesThreeAsyncTools()
     {
         var progress = new InMemoryProgressLogger();
         using var server = NewServer(new StubHttpMessageHandler(_ => TestSupport.Ok()), progress, out var stdout);
@@ -65,11 +65,31 @@ public sealed class E2EProtocolTests
 
         var response = Assert.Single(TestSupport.ParseLines(stdout));
         var tools = response["result"]!.AsObject()["tools"]!.AsArray();
-        var tool = Assert.Single(tools)!.AsObject();
-        Assert.Equal("consult_deep_reasoner", tool["name"]!.GetValue<string>());
-        var schema = tool["inputSchema"]!.AsObject();
-        Assert.Equal("question", Assert.Single(schema["required"]!.AsArray())!.GetValue<string>());
-        Assert.True(schema["properties"]!.AsObject().ContainsKey("question"));
+        Assert.Equal(3, tools.Count);
+        Assert.Equal(
+            new[] { McpServer.StartToolName, McpServer.ResultToolName, McpServer.CancelToolName },
+            tools.Select(t => t!.AsObject()["name"]!.GetValue<string>()));
+
+        // start: prompt is required; context/enable_thinking/max_tokens optional;
+        // the description is sourced from configuration.
+        var start = tools.Select(t => t!.AsObject()).Single(t => t["name"]!.GetValue<string>() == McpServer.StartToolName);
+        Assert.Equal(ServerConfig.DefaultToolDescription, start["description"]!.GetValue<string>());
+        var startSchema = start["inputSchema"]!.AsObject();
+        Assert.Equal("prompt", Assert.Single(startSchema["required"]!.AsArray())!.GetValue<string>());
+        foreach (var property in new[] { "prompt", "context", "enable_thinking", "max_tokens" })
+            Assert.True(startSchema["properties"]!.AsObject().ContainsKey(property), $"start schema is missing '{property}'.");
+
+        // result: job_id is required; wait optional.
+        var result = tools.Select(t => t!.AsObject()).Single(t => t["name"]!.GetValue<string>() == McpServer.ResultToolName);
+        var resultSchema = result["inputSchema"]!.AsObject();
+        Assert.Equal("job_id", Assert.Single(resultSchema["required"]!.AsArray())!.GetValue<string>());
+        Assert.True(resultSchema["properties"]!.AsObject().ContainsKey("wait"));
+
+        // cancel: takes no arguments.
+        var cancel = tools.Select(t => t!.AsObject()).Single(t => t["name"]!.GetValue<string>() == McpServer.CancelToolName);
+        var cancelSchema = cancel["inputSchema"]!.AsObject();
+        Assert.True(!cancelSchema.ContainsKey("required") || cancelSchema["required"]!.AsArray().Count == 0);
+        Assert.Empty(cancelSchema["properties"]!.AsObject());
     }
 
     [Fact]

@@ -35,7 +35,7 @@ enable_thinking?, max_tokens?)`, `result(job_id, wait?)`, `cancel()` — plus co
 `ToolDescription` (advertised in `tools/list`) and `WaitTimeoutSeconds` (default 900, clamped ≥ 1).
 Do NOT collapse into a single tool with an `action` param.
 
-### Groundwork done (uncommitted)
+### Groundwork done
 - [x] `LlamaMCP/ServerConfig.cs`: `ToolDescription` + `WaitTimeoutSeconds` properties,
       `DefaultToolDescription`/`DefaultWaitTimeoutSeconds` consts, ctor params (optional, defaulted),
       `ConfigFile` fields parsed from JSON, wired in `Load`.
@@ -45,10 +45,10 @@ Do NOT collapse into a single tool with an `action` param.
       populated inside `Observe` under the lock.
 
 ### TODO (in order)
-- [ ] **`McpServer.cs` tool shape**: `tools/list` serves exactly the three tools; description from
+- [x] **`McpServer.cs` tool shape**: `tools/list` serves exactly the three tools; description from
       `_config.ToolDescription` (currently hardcoded, McpServer.cs:146; make `ToolsListResult` an
       instance method — currently `static`). Update
-      `E2EProtocolTests.ToolsList_ExposesSingleConsultTool` to assert the 3-tool set.
+      `E2EProtocolTests.ToolsList_ExposesThreeAsyncTools` (renamed from `ToolsList_ExposesSingleConsultTool`) to assert the 3-tool set.
 - [ ] **`start`**: 3s `/health` pre-check, then return `{status: "started", job_id, next_action}`
       immediately; a background task runs the completion. **Reject an overlapping `start`** while a
       generation is in flight (single in-flight-job guard → busy/`isError` without touching backend).

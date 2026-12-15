@@ -21,6 +21,9 @@ public sealed class McpServer : IDisposable
     public const string ServerVersion = "1.0.0";
     public const string ProtocolVersion = "2024-11-05";
     public const string ToolName = "consult_deep_reasoner";
+    public const string StartToolName = "start";
+    public const string ResultToolName = "result";
+    public const string CancelToolName = "cancel";
     public const string JsonRpcVersion = "2.0";
 
     /// <summary>Tool error text when the health pre-check cannot reach the llama-server.</summary>
@@ -138,44 +141,87 @@ public sealed class McpServer : IDisposable
         ["serverInfo"] = new JsonObject { ["name"] = ServerName, ["version"] = ServerVersion }
     };
 
-    private static JsonNode ToolsListResult() => new JsonObject
+    /// <summary>
+    /// The three async tools advertised by <c>tools/list</c>: <c>start</c> (kick off a
+    /// background generation), <c>result</c> (poll or block for a job's outcome), and
+    /// <c>cancel</c> (abort the in-flight generation). The <c>start</c> tool's description
+    /// comes from configuration (<see cref="ServerConfig.ToolDescription"/>).
+    /// </summary>
+    private JsonNode ToolsListResult() => new JsonObject
     {
-        ["tools"] = new JsonArray(new JsonObject
-        {
-            ["name"] = ToolName,
-            ["description"] = "Escalate a complex architectural design, tricky root-cause bug, or deep multi-file code review to the slower high-capacity frontier reasoning model on s-r815 (takes 1-5+ minutes; do NOT use for routine edits, syntax fixes, or simple lookups). Pass all relevant code snippets, diffs, logs, and constraints in context because the remote server has no filesystem access.",
-            ["inputSchema"] = new JsonObject
-            {
-                ["type"] = "object",
-                ["properties"] = new JsonObject
-                {
-                    ["question"] = new JsonObject
-                    {
-                        ["type"] = "string",
-                        ["description"] = "Specific architectural problem, debugging question, or review goal."
-                    },
-                    ["context"] = new JsonObject
-                    {
-                        ["type"] = "string",
-                        ["description"] = "Self-contained relevant code snippets, diffs, error logs, and constraints."
-                    },
-                    ["enable_thinking"] = new JsonObject
-                    {
-                        ["type"] = "boolean",
-                        ["description"] = "Enable extended step-by-step reasoning (significantly slower; use only for hard logic/architecture problems). Default: false.",
-                        ["default"] = false
-                    },
-                    ["max_tokens"] = new JsonObject
-                    {
-                        ["type"] = "integer",
-                        ["description"] = "Maximum output tokens (keep <= 2048 for fast turnarounds unless requesting a large design). Default: 2048.",
-                        ["default"] = 2048
-                    }
-                },
-                ["required"] = new JsonArray("question")
-            }
-        })
+        ["tools"] = new JsonArray(StartTool(), ResultTool(), CancelTool())
+    };
 
+    private JsonObject StartTool() => new()
+    {
+        ["name"] = StartToolName,
+        ["description"] = _config.ToolDescription,
+        ["inputSchema"] = new JsonObject
+        {
+            ["type"] = "object",
+            ["properties"] = new JsonObject
+            {
+                ["prompt"] = new JsonObject
+                {
+                    ["type"] = "string",
+                    ["description"] = "The prompt to delegate to the remote reasoning model."
+                },
+                ["context"] = new JsonObject
+                {
+                    ["type"] = "string",
+                    ["description"] = "Optional self-contained context: relevant code snippets, diffs, error logs, and constraints. The remote server has no filesystem access."
+                },
+                ["enable_thinking"] = new JsonObject
+                {
+                    ["type"] = "boolean",
+                    ["description"] = "Enable extended step-by-step reasoning (significantly slower; use only for hard logic/architecture problems). Default: false.",
+                    ["default"] = false
+                },
+                ["max_tokens"] = new JsonObject
+                {
+                    ["type"] = "integer",
+                    ["description"] = "Maximum output tokens (keep <= 2048 for fast turnarounds unless requesting a large design). Default: 2048.",
+                    ["default"] = 2048
+                }
+            },
+            ["required"] = new JsonArray("prompt")
+        }
+    };
+
+    private static JsonObject ResultTool() => new()
+    {
+        ["name"] = ResultToolName,
+        ["description"] = "Check the status of a job started with start, or block until it finishes.",
+        ["inputSchema"] = new JsonObject
+        {
+            ["type"] = "object",
+            ["properties"] = new JsonObject
+            {
+                ["job_id"] = new JsonObject
+                {
+                    ["type"] = "string",
+                    ["description"] = "The job id returned by start."
+                },
+                ["wait"] = new JsonObject
+                {
+                    ["type"] = "boolean",
+                    ["description"] = "When true, block until the job completes, is cancelled, or the configured wait timeout elapses. Default: false.",
+                    ["default"] = false
+                }
+            },
+            ["required"] = new JsonArray("job_id")
+        }
+    };
+
+    private static JsonObject CancelTool() => new()
+    {
+        ["name"] = CancelToolName,
+        ["description"] = "Cancel the currently running generation. A waiting result(wait=true) call unblocks immediately.",
+        ["inputSchema"] = new JsonObject
+        {
+            ["type"] = "object",
+            ["properties"] = new JsonObject()
+        }
     };
 
     private static JsonNode ToolResult(JsonNode? id, string text, bool isError) => new JsonObject
