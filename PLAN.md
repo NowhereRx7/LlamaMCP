@@ -52,7 +52,7 @@ Do NOT collapse into a single tool with an `action` param.
 - [x] **`start`**: 3s `/health` pre-check, then return `{status: "started", job_id, next_action}`
       immediately; a background task runs the completion. **Reject an overlapping `start`** while a
       generation is in flight (single in-flight-job guard → busy/`isError` without touching backend).
-- [ ] **`result(job_id, wait)`**: `wait=false` → immediate poll snapshot; `wait=true` → block via
+- [-] **`result(job_id, wait)`**: `wait=false` → immediate poll snapshot; `wait=true` → block via
       `Task.WhenAny` (generation task, cancellation, `WaitTimeoutSeconds`) so it returns the instant
       the job finishes or is cancelled — never sit out the full timeout needlessly. Payload carries
       telemetry: elapsed `mm:ss` + generated tokens/sec alongside the completion text
