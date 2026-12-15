@@ -487,4 +487,162 @@ public sealed class E2EProtocolTests
         Assert.Equal(McpServer.OfflineMessage, result["content"]!.AsArray()[0]!.AsObject()["text"]!.GetValue<string>());
         Assert.Equal("/health", Assert.Single(stub.Requests).Path); // pre-check only; no job, no completion
     }
+
+    // ---------- result tool (async execution contract) ----------
+
+    /// <summary>
+    /// Stub whose completion POST blocks until <paramref name="gate"/> is signaled;
+    /// every other path (health pre-check, T0 snapshot, /slots polls) answers 200 OK.
+    /// </summary>
+    private static StubHttpMessageHandler GatedCompletionStub(TaskCompletionSource gate)
+    {
+        // Same SSE body as StreamingStub: two content chunks plus [DONE].
+        var sse = "data: {\"choices\":[{\"delta\":{\"content\":\"42\"}}],\"usage\":{\"completion_tokens\":1}}\n"
+            + "data: {\"choices\":[{\"delta\":{\"content\":\" is the answer.\"}}],\"usage\":{\"completion_tokens\":2}}\n"
+            + "data: [DONE]\n\n";
+        return new StubHttpMessageHandler(request =>
+            request.RequestUri?.AbsolutePath == "/v1/chat/completions"
+                ? (gate.Task.Wait(TimeSpan.FromSeconds(10))
+                    ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new MemoryStream(Encoding.UTF8.GetBytes(sse))) }
+                    : throw new TimeoutException("completion was never released"))
+                : TestSupport.Ok());
+    }
+
+    /// <summary>Matches the <c>generated: N tokens (mm:ss[, R.R tok/s])</c> telemetry payload.</summary>
+    private const string TelemetryPattern = @"^generated: \d+ tokens \(\d{2}:\d{2}(?:, \d+\.\d tok/s)?\)$";
+
+    /// <summary>Parses the JSON payload carried by a result-tool response line.</summary>
+    private static JsonObject ResultPayload(JsonObject responseLine) =>
+        JsonNode.Parse(responseLine["result"]!.AsObject()["content"]!.AsArray()[0]!.AsObject()["text"]!.GetValue<string>())!.AsObject();
+
+    /// <summary>Drives a <c>start</c> call against <paramref name="server"/> and returns the started job id.</summary>
+    private static async Task<string> StartJobAsync(McpServer server, StringWriter stdout)
+    {
+        await server.HandleLineAsync(TestSupport.MakeToolsCall(1, new JsonObject { ["prompt"] = "why?" }, toolName: McpServer.StartToolName));
+        var started = Assert.Single(TestSupport.ParseLines(stdout));
+        return ResultPayload(started)["job_id"]!.GetValue<string>();
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task Result_MissingJobId_ReturnsIsErrorWithoutBackendCall()
+    {
+        var stub = new StubHttpMessageHandler(_ => TestSupport.Ok());
+        var progress = new InMemoryProgressLogger();
+        using var server = NewServer(stub, progress, out var stdout);
+
+        await server.HandleLineAsync(TestSupport.MakeToolsCall(1, new JsonObject(), toolName: McpServer.ResultToolName));
+
+        var response = Assert.Single(TestSupport.ParseLines(stdout));
+        var result = response["result"]!.AsObject();
+        Assert.True(result["isError"]!.GetValue<bool>());
+        Assert.Equal("Missing required argument 'job_id'.", result["content"]!.AsArray()[0]!.AsObject()["text"]!.GetValue<string>());
+        Assert.Empty(stub.Requests); // validation never touches the backend
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task Result_UnknownJobId_ReturnsIsErrorWithoutBackendCall()
+    {
+        var stub = new StubHttpMessageHandler(_ => TestSupport.Ok());
+        var progress = new InMemoryProgressLogger();
+        using var server = NewServer(stub, progress, out var stdout);
+
+        await server.HandleLineAsync(TestSupport.MakeToolsCall(1, new JsonObject { ["job_id"] = "no-such-job" }, toolName: McpServer.ResultToolName));
+
+        var response = Assert.Single(TestSupport.ParseLines(stdout));
+        var result = response["result"]!.AsObject();
+        Assert.True(result["isError"]!.GetValue<bool>());
+        Assert.Equal("Unknown job_id: no-such-job", result["content"]!.AsArray()[0]!.AsObject()["text"]!.GetValue<string>());
+        Assert.Empty(stub.Requests);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task Result_GatedJob_ReportsRunningThenCompleted()
+    {
+        var gate = new TaskCompletionSource();
+        var stub = GatedCompletionStub(gate);
+        var progress = new InMemoryProgressLogger();
+        using var server = NewServer(stub, progress, out var stdout);
+        server.SlotsPollInterval = TimeSpan.FromMilliseconds(25);
+
+        var jobId = await StartJobAsync(server, stdout);
+
+        // wait=false while the completion POST is gated: deterministic "running" snapshot.
+        await server.HandleLineAsync(TestSupport.MakeToolsCall(2, new JsonObject { ["job_id"] = jobId }, toolName: McpServer.ResultToolName));
+        var running = ResultPayload(Assert.Single(TestSupport.ParseLines(stdout).Skip(1)));
+        Assert.Equal("running", running["status"]!.GetValue<string>());
+        Assert.Equal(jobId, running["job_id"]!.GetValue<string>());
+        Assert.Matches(TelemetryPattern, running["telemetry"]!.GetValue<string>());
+        Assert.False(running.ContainsKey("output")); // no output while unsettled
+
+        // Once released, the settled outcome is readable with wait=false.
+        gate.SetResult();
+        TestSupport.WaitFor(() => server.GetJobStatus(jobId) == "completed", TimeSpan.FromSeconds(10));
+        await server.HandleLineAsync(TestSupport.MakeToolsCall(3, new JsonObject { ["job_id"] = jobId }, toolName: McpServer.ResultToolName));
+        var completed = ResultPayload(Assert.Single(TestSupport.ParseLines(stdout).Skip(2)));
+        Assert.Equal("completed", completed["status"]!.GetValue<string>());
+        Assert.Equal("42 is the answer.", completed["output"]!.GetValue<string>());
+        Assert.Matches(TelemetryPattern, completed["telemetry"]!.GetValue<string>());
+        Assert.False(completed.ContainsKey("error"));
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task Result_GatedJob_WaitTrueBlocksUntilGenerationFinishes()
+    {
+        var gate = new TaskCompletionSource();
+        var stub = GatedCompletionStub(gate);
+        var progress = new InMemoryProgressLogger();
+        using var server = NewServer(stub, progress, out var stdout);
+        server.SlotsPollInterval = TimeSpan.FromMilliseconds(25);
+
+        var jobId = await StartJobAsync(server, stdout);
+
+        var call = server.HandleLineAsync(TestSupport.MakeToolsCall(2,
+            new JsonObject { ["job_id"] = jobId, ["wait"] = true }, toolName: McpServer.ResultToolName));
+
+        // The blocking call must not respond while the completion POST is gated.
+        await Task.Delay(250);
+        Assert.False(call.IsCompleted, "wait=true responded before the generation finished.");
+
+        gate.SetResult();
+        await call;
+
+        var payload = ResultPayload(Assert.Single(TestSupport.ParseLines(stdout).Skip(1)));
+        Assert.Equal("completed", payload["status"]!.GetValue<string>());
+        Assert.Equal("42 is the answer.", payload["output"]!.GetValue<string>());
+        Assert.Matches(TelemetryPattern, payload["telemetry"]!.GetValue<string>());
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task Result_WaitTimesOut_ReportsTimeoutStatus()
+    {
+        // waitTimeoutSeconds: 1 → the blocking result call gives up after ~1s.
+        var gate = new TaskCompletionSource();
+        var stub = GatedCompletionStub(gate);
+        var progress = new InMemoryProgressLogger();
+        var stdout = new StringWriter();
+        using var server = new McpServer(
+            new ServerConfig("http://localhost:8080", "test-model", "test-status.log", waitTimeoutSeconds: 1),
+            progress, stub, stdout);
+        server.SlotsPollInterval = TimeSpan.FromMilliseconds(25);
+
+        var jobId = await StartJobAsync(server, stdout);
+
+        await server.HandleLineAsync(TestSupport.MakeToolsCall(2,
+            new JsonObject { ["job_id"] = jobId, ["wait"] = true }, toolName: McpServer.ResultToolName));
+        var response = Assert.Single(TestSupport.ParseLines(stdout).Skip(1));
+        Assert.True(response["result"]!.AsObject()["isError"]!.GetValue<bool>());
+        var payload = ResultPayload(response);
+        Assert.Equal("timeout", payload["status"]!.GetValue<string>());
+        Assert.Contains(jobId, payload["next_action"]!.GetValue<string>());
+        Assert.Matches(TelemetryPattern, payload["telemetry"]!.GetValue<string>());
+
+        // Clean teardown: release the gate so the background job completes on its own.
+        gate.SetResult();
+        TestSupport.WaitFor(() => server.GetJobStatus(jobId) == "completed", TimeSpan.FromSeconds(10));
+    }
 }

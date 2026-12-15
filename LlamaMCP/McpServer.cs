@@ -263,6 +263,12 @@ public sealed class McpServer : IDisposable
             return;
         }
 
+        if (string.Equals(name, ResultToolName, StringComparison.Ordinal))
+        {
+            await HandleResultAsync(id, p).ConfigureAwait(false);
+            return;
+        }
+
         if (!string.Equals(name, ToolName, StringComparison.Ordinal))
         {
             await WriteAsync(ErrorResponse(id, -32602, $"Unknown tool: {name}")).ConfigureAwait(false);
@@ -325,9 +331,9 @@ public sealed class McpServer : IDisposable
     /// Handles a <c>start</c> tool call: validates the prompt, enforces the single
     /// in-flight-job guard, runs the health pre-check, then answers immediately with
     /// <c>{status: "started", job_id, next_action}</c> while the generation runs as a
-    /// background task. The outcome is recorded on the job and readable via
-    /// <see cref="GetJobStatus"/>/<see cref="GetJobOutput"/> (the <c>result</c> tool,
-    /// a later checklist item, surfaces them over the wire).
+    /// background task. The outcome is recorded on the job and read back through the
+    /// <c>result</c> tool (the <see cref="GetJobStatus"/>/<see cref="GetJobOutput"/>
+    /// seams remain for tests).
     /// </summary>
     private async Task HandleStartAsync(JsonNode? id, JsonObject? p)
     {
@@ -371,13 +377,16 @@ public sealed class McpServer : IDisposable
             ?? (p?["arguments"] as JsonObject)?["_meta"]?["progressToken"];
 
         var job = new JobState(Guid.NewGuid().ToString("N"));
+        // Build the generation task *before* registering the job and assign it inside
+        // the same lock, so a result lookup can never observe a registered job
+        // without its task.
+        var generationTask = Task.Run(() => RunGenerationJobAsync(job, prompt!, context, enableThinking, maxTokens, progressToken));
         lock (_jobsGate)
         {
+            job.GenerationTask = generationTask;
             _jobs[job.Id] = job;
             _runningJob = job;
         }
-
-        _ = Task.Run(() => RunGenerationJobAsync(job, prompt!, context, enableThinking, maxTokens, progressToken));
 
         var payload = new JsonObject
         {
@@ -387,6 +396,104 @@ public sealed class McpServer : IDisposable
         };
         await WriteAsync(ToolResult(id, payload.ToJsonString(), isError: false)).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// Handles a <c>result</c> tool call: validates the job id (never touching the
+    /// backend for validation failures), then snapshots the job's settled outcome
+    /// (<c>wait=false</c>) or blocks until the generation task finishes, is cancelled,
+    /// or <see cref="ServerConfig.WaitTimeoutSeconds"/> elapses (<c>wait=true</c>).
+    /// Payloads carry live telemetry via <see cref="FormatGeneratedLine"/>.
+    /// </summary>
+    private async Task HandleResultAsync(JsonNode? id, JsonObject? p)
+    {
+        var jobId = p?["arguments"]?["job_id"]?.GetValue<string>();
+        if (string.IsNullOrWhiteSpace(jobId))
+        {
+            await WriteAsync(ToolResult(id, "Missing required argument 'job_id'.", isError: true)).ConfigureAwait(false);
+            return;
+        }
+
+        JobState? job;
+        lock (_jobsGate)
+        {
+            if (!_jobs.TryGetValue(jobId, out job))
+            {
+                job = null;
+            }
+        }
+
+        if (job is null)
+        {
+            await WriteAsync(ToolResult(id, $"Unknown job_id: {jobId}", isError: true)).ConfigureAwait(false);
+            return;
+        }
+
+        // Same convention as enable_thinking: absent/null wait defaults to false.
+        var wait = p?["arguments"]?["wait"]?.GetValue<bool>() ?? false;
+
+        var timedOut = false;
+        if (wait)
+        {
+            var generationTask = job.GenerationTask ?? Task.CompletedTask;
+            var timeoutTask = Task.Delay(TimeSpan.FromSeconds(_config.WaitTimeoutSeconds));
+            var completed = await Task.WhenAny(generationTask, timeoutTask).ConfigureAwait(false);
+            timedOut = completed == timeoutTask;
+            if (!timedOut)
+            {
+                try
+                {
+                    await generationTask.ConfigureAwait(false);
+                }
+                catch
+                {
+                    // The job task records its own failure; never propagate it here.
+                }
+            }
+        }
+
+        var snapshot = TakeResultSnapshot(job, timedOut);
+        await WriteAsync(ToolResult(id, snapshot.ToJsonString(), isError: timedOut)).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Builds the <c>result</c> payload for a job lookup. While running (or timed
+    /// out) the telemetry elapsed time is read live from the job's stopwatch; once
+    /// settled it uses the frozen <see cref="JobState.ElapsedSeconds"/>.
+    /// </summary>
+    private JsonObject TakeResultSnapshot(JobState job, bool timedOut)
+    {
+        var status = timedOut ? "timeout" : job.Status;
+        var elapsed = job.Stopwatch is { } stopwatch && !IsTerminalStatus(job.Status)
+            ? stopwatch.Elapsed.TotalSeconds
+            : job.ElapsedSeconds;
+
+        var payload = new JsonObject
+        {
+            ["status"] = status,
+            ["job_id"] = job.Id,
+            ["telemetry"] = FormatGeneratedLine(job.Tracker?.DecodedCount ?? 0, elapsed, job.Tracker?.TokensPerSecond)
+        };
+
+        if (timedOut)
+        {
+            payload["next_action"] = $"Call result again with job_id {job.Id} (wait=true blocks until the generation finishes).";
+            return payload;
+        }
+
+        if (job.Status == "completed")
+        {
+            payload["output"] = job.Output;
+        }
+        else if (job.Status == "failed")
+        {
+            payload["error"] = job.Error;
+        }
+
+        return payload;
+    }
+
+    private static bool IsTerminalStatus(string status) =>
+        status is "completed" or "failed" or "cancelled";
 
     /// <summary>
     /// Runs a started job's generation in the background, reusing the same T0 slot
@@ -400,6 +507,14 @@ public sealed class McpServer : IDisposable
         var tracker = await CreateSlotsTrackerAsync((prompt.Length + context.Length) / 4).ConfigureAwait(false);
         using var pollCts = new CancellationTokenSource();
         var stopwatch = Stopwatch.StartNew();
+        lock (_jobsGate)
+        {
+            // Publish telemetry handles so result(wait=true/false) can report live
+            // progress; the poller and the job outcome only ever read them, never mutate.
+            job.Tracker = tracker;
+            job.Stopwatch = stopwatch;
+        }
+
         var pollerTask = PollSlotsAsync(pollCts.Token, tracker, stopwatch);
 
         var status = "failed";
@@ -436,6 +551,7 @@ public sealed class McpServer : IDisposable
             job.Status = status;
             job.Output = output;
             job.Error = error;
+            job.ElapsedSeconds = stopwatch.Elapsed.TotalSeconds;
             if (ReferenceEquals(_runningJob, job))
             {
                 _runningJob = null;
@@ -444,9 +560,8 @@ public sealed class McpServer : IDisposable
     }
 
     /// <summary>
-    /// Test seam (until the <c>result</c> tool surfaces jobs over the wire): the
-    /// current status of a job started via <c>start</c> — "running", "completed",
-    /// "failed", or "cancelled" — or null when the id is unknown.
+    /// Test seam: the current status of a job started via <c>start</c> — "running",
+    /// "completed", "failed", or "cancelled" — or null when the id is unknown.
     /// </summary>
     internal string? GetJobStatus(string jobId)
     {
@@ -457,8 +572,8 @@ public sealed class McpServer : IDisposable
     }
 
     /// <summary>
-    /// Test seam (until the <c>result</c> tool surfaces jobs over the wire): the
-    /// completion text of a finished job, or null while running/unknown/failed.
+    /// Test seam: the completion text of a finished job, or null while
+    /// running/unknown/failed.
     /// </summary>
     internal string? GetJobOutput(string jobId)
     {
@@ -483,6 +598,21 @@ public sealed class McpServer : IDisposable
 
         /// <summary>Failure reason; null unless the job failed.</summary>
         public string? Error { get; set; }
+
+        /// <summary>
+        /// The background generation task. Assigned before the job is registered in
+        /// <c>_jobs</c>, so a result lookup can never observe a job without its task.
+        /// </summary>
+        public Task? GenerationTask { get; set; }
+
+        /// <summary>Live /slots telemetry tracker; published once the generation starts.</summary>
+        public SlotsTracker? Tracker { get; set; }
+
+        /// <summary>Generation stopwatch; published once the generation starts.</summary>
+        public Stopwatch? Stopwatch { get; set; }
+
+        /// <summary>Total elapsed generation seconds, frozen when the job settles (0 while running).</summary>
+        public double ElapsedSeconds { get; set; }
     }
 
     /// <summary>

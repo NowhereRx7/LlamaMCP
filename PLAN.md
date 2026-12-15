@@ -52,12 +52,11 @@ Do NOT collapse into a single tool with an `action` param.
 - [x] **`start`**: 3s `/health` pre-check, then return `{status: "started", job_id, next_action}`
       immediately; a background task runs the completion. **Reject an overlapping `start`** while a
       generation is in flight (single in-flight-job guard → busy/`isError` without touching backend).
-- [-] **`result(job_id, wait)`**: `wait=false` → immediate poll snapshot; `wait=true` → block via
-      `Task.WhenAny` (generation task, cancellation, `WaitTimeoutSeconds`) so it returns the instant
-      the job finishes or is cancelled — never sit out the full timeout needlessly. Payload carries
-      telemetry: elapsed `mm:ss` + generated tokens/sec alongside the completion text
-      (`FormatGeneratedLine` already formats both for status.log); timeout text includes the last
-      known telemetry. Design finalized 2026-12-14 — see "Design notes" below; no source edits yet.
+- [x] **`result(job_id, wait)`**: DONE — `wait=false` → immediate poll snapshot; `wait=true` →
+      `Task.WhenAny(job.GenerationTask, Task.Delay(WaitTimeoutSeconds))`. Payload `{status, job_id,
+      telemetry}` + `output` (completed) / `error` (failed) / `next_action` (timeout); timeout returns
+      `status: "timeout"` with isError. Telemetry via `FormatGeneratedLine` (live stopwatch while
+      non-terminal, frozen `ElapsedSeconds` once settled). 5 E2E tests added, all green (56/56).
 - [ ] **`cancel()`**: zero args; cancels the in-flight generation through its
       `CancellationTokenSource`; a waiting `result(wait=true)` unblocks immediately.
 - [ ] **Tests** (`LlamaMCP.Tests`): overlap-rejection, early-unblock (`start` → `result(wait=false)`
@@ -70,7 +69,7 @@ Do NOT collapse into a single tool with an `action` param.
 - [ ] `dotnet build` + `dotnet test --filter "Category!=Live"` clean, then re-run Live suite; commit
       with a brief imperative message (stage specific files; appsettings.json is gitignored).
 
-### Design notes — `result(job_id, wait)` (finalized 2026-12-14; implementation not started)
+### Design notes — `result(job_id, wait)` (finalized 2026-12-14; IMPLEMENTED & GREEN — kept for the `cancel` follow-up)
 
 All anchors verified against the on-disk `McpServer.cs` (747 lines; line refs below are 1-based).
 Execute in this order:
