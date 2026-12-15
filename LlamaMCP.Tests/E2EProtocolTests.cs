@@ -377,4 +377,114 @@ public sealed class E2EProtocolTests
         Assert.All(generated, g => Assert.Matches(@"^\d{2}:\d{2}$", g.Time));
         Assert.All(generated, g => Assert.Contains(g.Tokens, new[] { 1, 2 }));
     }
+
+    // ---------- start tool (async execution contract) ----------
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task Start_MissingPrompt_ReturnsIsErrorWithoutBackendCall()
+    {
+        var stub = new StubHttpMessageHandler(_ => TestSupport.Ok());
+        var progress = new InMemoryProgressLogger();
+        using var server = NewServer(stub, progress, out var stdout);
+
+        await server.HandleLineAsync(TestSupport.MakeToolsCall(1, new JsonObject(), toolName: McpServer.StartToolName));
+
+        var response = Assert.Single(TestSupport.ParseLines(stdout));
+        var result = response["result"]!.AsObject();
+        Assert.True(result["isError"]!.GetValue<bool>());
+        Assert.Equal("Missing required argument 'prompt'.", result["content"]!.AsArray()[0]!.AsObject()["text"]!.GetValue<string>());
+        Assert.Empty(stub.Requests); // no health check, no completion request
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task Start_HappyPath_ReturnsStartedPayloadAndCompletesInBackground()
+    {
+        var stub = StreamingStub();
+        var progress = new InMemoryProgressLogger();
+        using var server = NewServer(stub, progress, out var stdout);
+        server.SlotsPollInterval = TimeSpan.FromMilliseconds(25);
+
+        await server.HandleLineAsync(TestSupport.MakeToolsCall(2, new JsonObject { ["prompt"] = "why?" }, toolName: McpServer.StartToolName));
+
+        // The started payload is the only stdout line (no progress notifications: no _meta sent).
+        var response = Assert.Single(TestSupport.ParseLines(stdout));
+        var result = response["result"]!.AsObject();
+        Assert.False(result["isError"]!.GetValue<bool>());
+        var payload = JsonNode.Parse(result["content"]!.AsArray()[0]!.AsObject()["text"]!.GetValue<string>())!.AsObject();
+        Assert.Equal("started", payload["status"]!.GetValue<string>());
+        var jobId = payload["job_id"]!.GetValue<string>();
+        Assert.False(string.IsNullOrWhiteSpace(jobId));
+        Assert.Contains(jobId, payload["next_action"]!.GetValue<string>());
+
+        // The background job must complete on its own and record the completion text.
+        TestSupport.WaitFor(() => server.GetJobStatus(jobId) == "completed", TimeSpan.FromSeconds(10));
+        Assert.Equal("42 is the answer.", server.GetJobOutput(jobId));
+
+        // The health pre-check ran, and the completion POST carried the prompt.
+        Assert.Contains(stub.Requests, r => r.Path == "/health");
+        var completionRequest = Assert.Single(stub.Requests, r => r.Path == "/v1/chat/completions");
+        var completionPayload = JsonNode.Parse(completionRequest.Body!)!.AsObject();
+        Assert.Equal("test-model", completionPayload["model"]!.GetValue<string>());
+        var messages = completionPayload["messages"]!.AsArray();
+        Assert.Equal("why?", messages[0]!.AsObject()["content"]!.GetValue<string>());
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task Start_WhileJobInFlight_RejectsDuplicateWithBusyMessage()
+    {
+        // Block the first job's completion POST until the test releases it, so the
+        // in-flight guard is deterministically observable.
+        var gate = new TaskCompletionSource();
+        var sse = "data: {\"choices\":[{\"delta\":{\"content\":\"42\"}}],\"usage\":{\"completion_tokens\":1}}\n"
+            + "data: {\"choices\":[{\"delta\":{\"content\":\" is the answer.\"}}],\"usage\":{\"completion_tokens\":2}}\n"
+            + "data: [DONE]\n\n";
+        var stub = new StubHttpMessageHandler(request =>
+            request.RequestUri?.AbsolutePath == "/v1/chat/completions"
+                ? (gate.Task.Wait(TimeSpan.FromSeconds(10))
+                    ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new MemoryStream(Encoding.UTF8.GetBytes(sse))) }
+                    : throw new TimeoutException("completion was never released"))
+                : TestSupport.Ok());
+        var progress = new InMemoryProgressLogger();
+        using var server = NewServer(stub, progress, out var stdout);
+        server.SlotsPollInterval = TimeSpan.FromMilliseconds(25);
+
+        await server.HandleLineAsync(TestSupport.MakeToolsCall(1, new JsonObject { ["prompt"] = "first?" }, toolName: McpServer.StartToolName));
+
+        var started = Assert.Single(TestSupport.ParseLines(stdout));
+        var startedPayload = JsonNode.Parse(started["result"]!.AsObject()["content"]!.AsArray()[0]!.AsObject()["text"]!.GetValue<string>())!.AsObject();
+        var jobId = startedPayload["job_id"]!.GetValue<string>();
+
+        // A second start while the first is in flight must be rejected, naming the job.
+        await server.HandleLineAsync(TestSupport.MakeToolsCall(2, new JsonObject { ["prompt"] = "second?" }, toolName: McpServer.StartToolName));
+
+        var busy = Assert.Single(TestSupport.ParseLines(stdout).Skip(1));
+        var busyResult = busy["result"]!.AsObject();
+        Assert.True(busyResult["isError"]!.GetValue<bool>());
+        Assert.Contains(jobId, busyResult["content"]!.AsArray()[0]!.AsObject()["text"]!.GetValue<string>());
+
+        // Once released, the first job completes and its output is observable.
+        gate.SetResult();
+        TestSupport.WaitFor(() => server.GetJobStatus(jobId) == "completed", TimeSpan.FromSeconds(10));
+        Assert.Equal("42 is the answer.", server.GetJobOutput(jobId));
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task Start_BackendUnreachable_ReturnsOfflineMessageAndNoJob()
+    {
+        var stub = new StubHttpMessageHandler(_ => throw new HttpRequestException("connection refused"));
+        var progress = new InMemoryProgressLogger();
+        using var server = NewServer(stub, progress, out var stdout);
+
+        await server.HandleLineAsync(TestSupport.MakeToolsCall(3, new JsonObject { ["prompt"] = "boom?" }, toolName: McpServer.StartToolName));
+
+        var response = Assert.Single(TestSupport.ParseLines(stdout));
+        var result = response["result"]!.AsObject();
+        Assert.True(result["isError"]!.GetValue<bool>());
+        Assert.Equal(McpServer.OfflineMessage, result["content"]!.AsArray()[0]!.AsObject()["text"]!.GetValue<string>());
+        Assert.Equal("/health", Assert.Single(stub.Requests).Path); // pre-check only; no job, no completion
+    }
 }

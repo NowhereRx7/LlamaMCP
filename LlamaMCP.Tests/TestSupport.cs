@@ -18,12 +18,16 @@ internal static class TestSupport
             .Select(line => JsonNode.Parse(line)!.AsObject())
             .ToList();
 
-    /// <summary>Builds a newline-ready JSON-RPC <c>tools/call</c> request.</summary>
-    internal static string MakeToolsCall(int id, JsonObject arguments, JsonObject? meta = null)
+    /// <summary>
+    /// Builds a newline-ready JSON-RPC <c>tools/call</c> request. Defaults to the
+    /// legacy <c>consult_deep_reasoner</c> tool; pass <c>toolName</c> to exercise
+    /// the async contract tools (start/result/cancel).
+    /// </summary>
+    internal static string MakeToolsCall(int id, JsonObject arguments, JsonObject? meta = null, string toolName = McpServer.ToolName)
     {
         var parameters = new JsonObject
         {
-            ["name"] = McpServer.ToolName,
+            ["name"] = toolName,
             ["arguments"] = arguments
         };
         if (meta is not null)

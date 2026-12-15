@@ -49,7 +49,7 @@ Do NOT collapse into a single tool with an `action` param.
       `_config.ToolDescription` (currently hardcoded, McpServer.cs:146; make `ToolsListResult` an
       instance method — currently `static`). Update
       `E2EProtocolTests.ToolsList_ExposesThreeAsyncTools` (renamed from `ToolsList_ExposesSingleConsultTool`) to assert the 3-tool set.
-- [-] **`start`**: 3s `/health` pre-check, then return `{status: "started", job_id, next_action}`
+- [x] **`start`**: 3s `/health` pre-check, then return `{status: "started", job_id, next_action}`
       immediately; a background task runs the completion. **Reject an overlapping `start`** while a
       generation is in flight (single in-flight-job guard → busy/`isError` without touching backend).
 - [ ] **`result(job_id, wait)`**: `wait=false` → immediate poll snapshot; `wait=true` → block via

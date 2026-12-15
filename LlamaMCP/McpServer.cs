@@ -32,6 +32,12 @@ public sealed class McpServer : IDisposable
     /// <summary>Tool error text when the health pre-check receives HTTP 503.</summary>
     public const string LoadingMessage = "llama-server is currently loading the model into RAM. Try again shortly or proceed locally.";
 
+    /// <summary>
+    /// Tool error text ({0} = the in-flight job id) when <c>start</c> is called
+    /// while a generation is already in flight.
+    /// </summary>
+    public const string BusyMessageFormat = "A generation is already in flight (job_id={0}); wait for it to finish or cancel it before starting another.";
+
     private static readonly TimeSpan HealthTimeout = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan DefaultSlotsPollInterval = TimeSpan.FromSeconds(3);
     private const int DefaultMaxTokens = 2048;
@@ -42,6 +48,13 @@ public sealed class McpServer : IDisposable
     private readonly TextWriter _stdout;
     private readonly SemaphoreSlim _stdoutGate = new(1, 1);
     private bool _disposed;
+
+    // --- start-tool job state --------------------------------------------------
+    // Only one generation may be in flight at a time. Finished jobs stay in _jobs so
+    // the result/cancel tools can look them up (pruning is a follow-up concern).
+    private readonly object _jobsGate = new();
+    private readonly Dictionary<string, JobState> _jobs = new();
+    private JobState? _runningJob;
 
     /// <summary>
     /// Interval between background GET /slots polls. Tests may shorten it; values
@@ -244,6 +257,12 @@ public sealed class McpServer : IDisposable
         var p = paramsNode as JsonObject;
         var name = p?["name"]?.GetValue<string>();
 
+        if (string.Equals(name, StartToolName, StringComparison.Ordinal))
+        {
+            await HandleStartAsync(id, p).ConfigureAwait(false);
+            return;
+        }
+
         if (!string.Equals(name, ToolName, StringComparison.Ordinal))
         {
             await WriteAsync(ErrorResponse(id, -32602, $"Unknown tool: {name}")).ConfigureAwait(false);
@@ -300,6 +319,170 @@ public sealed class McpServer : IDisposable
                 // Best-effort poller; cancellation must not fail the call.
             }
         }
+    }
+
+    /// <summary>
+    /// Handles a <c>start</c> tool call: validates the prompt, enforces the single
+    /// in-flight-job guard, runs the health pre-check, then answers immediately with
+    /// <c>{status: "started", job_id, next_action}</c> while the generation runs as a
+    /// background task. The outcome is recorded on the job and readable via
+    /// <see cref="GetJobStatus"/>/<see cref="GetJobOutput"/> (the <c>result</c> tool,
+    /// a later checklist item, surfaces them over the wire).
+    /// </summary>
+    private async Task HandleStartAsync(JsonNode? id, JsonObject? p)
+    {
+        var prompt = p?["arguments"]?["prompt"]?.GetValue<string>();
+        if (string.IsNullOrWhiteSpace(prompt))
+        {
+            await WriteAsync(ToolResult(id, "Missing required argument 'prompt'.", isError: true)).ConfigureAwait(false);
+            return;
+        }
+
+        // Single in-flight-job guard: reject overlap without touching the backend.
+        string? busyMessage = null;
+        lock (_jobsGate)
+        {
+            if (_runningJob is not null)
+            {
+                busyMessage = string.Format(BusyMessageFormat, _runningJob.Id);
+            }
+        }
+
+        if (busyMessage is not null)
+        {
+            await WriteAsync(ToolResult(id, busyMessage, isError: true)).ConfigureAwait(false);
+            return;
+        }
+
+        // Fast health pre-check (~3s timeout); no job is created when the backend is down.
+        var healthError = await CheckHealthAsync().ConfigureAwait(false);
+        if (healthError is not null)
+        {
+            await WriteAsync(ToolResult(id, healthError, isError: true)).ConfigureAwait(false);
+            return;
+        }
+
+        var context = p?["arguments"]?["context"]?.GetValue<string>() ?? string.Empty;
+        var enableThinking = p?["arguments"]?["enable_thinking"]?.GetValue<bool>() ?? false;
+        var maxTokens = p?["arguments"]?["max_tokens"]?.GetValue<int>() ?? DefaultMaxTokens;
+
+        // MCP puts _meta on params; tolerate it also inside arguments for robustness.
+        var progressToken = (p?["_meta"] as JsonObject)?["progressToken"]
+            ?? (p?["arguments"] as JsonObject)?["_meta"]?["progressToken"];
+
+        var job = new JobState(Guid.NewGuid().ToString("N"));
+        lock (_jobsGate)
+        {
+            _jobs[job.Id] = job;
+            _runningJob = job;
+        }
+
+        _ = Task.Run(() => RunGenerationJobAsync(job, prompt!, context, enableThinking, maxTokens, progressToken));
+
+        var payload = new JsonObject
+        {
+            ["status"] = "started",
+            ["job_id"] = job.Id,
+            ["next_action"] = $"Call result with job_id {job.Id} (wait=true blocks until the generation finishes)."
+        };
+        await WriteAsync(ToolResult(id, payload.ToJsonString(), isError: false)).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Runs a started job's generation in the background, reusing the same T0 slot
+    /// snapshot, /slots poller, and streaming completion as the synchronous tool path.
+    /// The terminal state (plus any error text) is recorded on the job, and the
+    /// in-flight guard is released in the same lock acquisition, so a follow-up start
+    /// is immediately possible once the job finishes.
+    /// </summary>
+    private async Task RunGenerationJobAsync(JobState job, string prompt, string context, bool enableThinking, int maxTokens, JsonNode? progressToken)
+    {
+        var tracker = await CreateSlotsTrackerAsync((prompt.Length + context.Length) / 4).ConfigureAwait(false);
+        using var pollCts = new CancellationTokenSource();
+        var stopwatch = Stopwatch.StartNew();
+        var pollerTask = PollSlotsAsync(pollCts.Token, tracker, stopwatch);
+
+        var status = "failed";
+        string? output = null;
+        string? error = null;
+        try
+        {
+            output = await CompleteStreamingAsync(prompt, context, enableThinking, maxTokens, progressToken, tracker, stopwatch).ConfigureAwait(false);
+            status = "completed";
+        }
+        catch (OperationCanceledException)
+        {
+            status = "cancelled";
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            pollCts.Cancel();
+            try
+            {
+                await pollerTask;
+            }
+            catch
+            {
+                // Best-effort poller; its failure must not affect the job outcome.
+            }
+        }
+
+        lock (_jobsGate)
+        {
+            job.Status = status;
+            job.Output = output;
+            job.Error = error;
+            if (ReferenceEquals(_runningJob, job))
+            {
+                _runningJob = null;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Test seam (until the <c>result</c> tool surfaces jobs over the wire): the
+    /// current status of a job started via <c>start</c> — "running", "completed",
+    /// "failed", or "cancelled" — or null when the id is unknown.
+    /// </summary>
+    internal string? GetJobStatus(string jobId)
+    {
+        lock (_jobsGate)
+        {
+            return _jobs.TryGetValue(jobId, out var job) ? job.Status : null;
+        }
+    }
+
+    /// <summary>
+    /// Test seam (until the <c>result</c> tool surfaces jobs over the wire): the
+    /// completion text of a finished job, or null while running/unknown/failed.
+    /// </summary>
+    internal string? GetJobOutput(string jobId)
+    {
+        lock (_jobsGate)
+        {
+            return _jobs.TryGetValue(jobId, out var job) ? job.Output : null;
+        }
+    }
+
+    /// <summary>State record for one generation started via the <c>start</c> tool.</summary>
+    private sealed class JobState
+    {
+        public JobState(string id) => Id = id;
+
+        public string Id { get; }
+
+        /// <summary>"running" until the background task finishes, then "completed"/"failed"/"cancelled".</summary>
+        public string Status { get; set; } = "running";
+
+        /// <summary>Assembled completion text; null unless the job completed.</summary>
+        public string? Output { get; set; }
+
+        /// <summary>Failure reason; null unless the job failed.</summary>
+        public string? Error { get; set; }
     }
 
     /// <summary>
