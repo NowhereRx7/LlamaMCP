@@ -28,48 +28,60 @@ Status: **IN PROGRESS — async 3-tool MCP contract (`start`/`result`/`cancel`)*
   `git status`/`add`/`commit` are fine bare.
 - The original prompt/spec text is not saved in the repo — consider adding it (e.g. `PROMPT.md`).
 
-## ACTIVE: async 3-tool MCP contract — `start` / `result` / `cancel`
+## Fixed requirements — async 3-tool MCP contract (`start` / `result` / `cancel`)
 
 Requirements are fixed: `tools/list` exposes **exactly three tools** — `start(prompt, context?,
 enable_thinking?, max_tokens?)`, `result(job_id, wait?)`, `cancel()` — plus config settings
 `ToolDescription` (advertised in `tools/list`) and `WaitTimeoutSeconds` (default 900, clamped ≥ 1).
 Do NOT collapse into a single tool with an `action` param.
 
-### Groundwork done
-- [x] `LlamaMCP/ServerConfig.cs`: `ToolDescription` + `WaitTimeoutSeconds` properties,
+## Tasks
+
+- [x] **[T1] `LlamaMCP/ServerConfig.cs`: new config properties** -> Ref: ### [T1]
+- [x] **[T2] `LlamaMCP/appsettings.json`: new config entries** -> Ref: ### [T2]
+- [x] **[T3] `LlamaMCP/SlotsTracker.cs`: prefill progress properties** -> Ref: ### [T3]
+- [x] **[T4] `McpServer.cs` tool shape: exactly three tools in `tools/list`** -> Ref: ### [T4]
+- [x] **[T5] `start` tool: async execution contract** -> Ref: ### [T5]
+- [x] **[T6] `result(job_id, wait)` tool** -> Ref: ### [T6]
+- [ ] **[T7] `cancel()` tool** -> Ref: ### [T7]
+- [ ] **[T8] Tests for the new tools and config** -> Ref: ### [T8]
+- [ ] **[T9] `README.md`: document the 3-tool flow** -> Ref: ### [T9]
+- [ ] **[T10] Build, test, and commit validation** -> Ref: ### [T10]
+
+## Details
+
+### [T1] `LlamaMCP/ServerConfig.cs`: new config properties
+- [x] Add `ToolDescription` + `WaitTimeoutSeconds` properties,
       `DefaultToolDescription`/`DefaultWaitTimeoutSeconds` consts, ctor params (optional, defaulted),
       `ConfigFile` fields parsed from JSON, wired in `Load`.
-- [x] `LlamaMCP/appsettings.json`: added `ToolDescription` and `WaitTimeoutSeconds: 900`.
-- [x] `LlamaMCP/SlotsTracker.cs`: added `PrefillProcessed`/`PrefillTotal` public properties
+
+### [T2] `LlamaMCP/appsettings.json`: new config entries
+- [x] Added `ToolDescription` and `WaitTimeoutSeconds: 900`.
+
+### [T3] `LlamaMCP/SlotsTracker.cs`: prefill progress properties
+- [x] Added `PrefillProcessed`/`PrefillTotal` public properties
       (null when the key isn't reported) backed by `_processed`/`_total`/`_hasProcessed`/`_hasTotal`,
       populated inside `Observe` under the lock.
 
-### TODO (in order)
-- [x] **`McpServer.cs` tool shape**: `tools/list` serves exactly the three tools; description from
+### [T4] `McpServer.cs` tool shape: exactly three tools in `tools/list`
+- [x] `tools/list` serves exactly the three tools; description from
       `_config.ToolDescription` (currently hardcoded, McpServer.cs:146; make `ToolsListResult` an
       instance method — currently `static`). Update
       `E2EProtocolTests.ToolsList_ExposesThreeAsyncTools` (renamed from `ToolsList_ExposesSingleConsultTool`) to assert the 3-tool set.
-- [x] **`start`**: 3s `/health` pre-check, then return `{status: "started", job_id, next_action}`
+
+### [T5] `start` tool: async execution contract
+- [x] 3s `/health` pre-check, then return `{status: "started", job_id, next_action}`
       immediately; a background task runs the completion. **Reject an overlapping `start`** while a
       generation is in flight (single in-flight-job guard → busy/`isError` without touching backend).
-- [x] **`result(job_id, wait)`**: DONE — `wait=false` → immediate poll snapshot; `wait=true` →
+
+### [T6] `result(job_id, wait)` tool
+- [x] DONE — `wait=false` → immediate poll snapshot; `wait=true` →
       `Task.WhenAny(job.GenerationTask, Task.Delay(WaitTimeoutSeconds))`. Payload `{status, job_id,
       telemetry}` + `output` (completed) / `error` (failed) / `next_action` (timeout); timeout returns
       `status: "timeout"` with isError. Telemetry via `FormatGeneratedLine` (live stopwatch while
       non-terminal, frozen `ElapsedSeconds` once settled). 5 E2E tests added, all green (56/56).
-- [ ] **`cancel()`**: zero args; cancels the in-flight generation through its
-      `CancellationTokenSource`; a waiting `result(wait=true)` unblocks immediately.
-- [ ] **Tests** (`LlamaMCP.Tests`): overlap-rejection, early-unblock (`start` → `result(wait=false)`
-      → `result(wait=true)`), and cancel E2E tests; `ServerConfigTests` for the two new settings
-      (defaults, JSON parsing, clamp). Keep Live tests working (the Live generation test drives
-      `HandleLineAsync` — check what params it must now send; keep the "one generation-triggering
-      call" constraint).
-- [ ] **`README.md`**: document the 3-tool flow, `ToolDescription`/`WaitTimeoutSeconds`, and update
-      the client config sample's `alwaysAllow` from `["consult_deep_reasoner"]` to the new tool names.
-- [ ] `dotnet build` + `dotnet test --filter "Category!=Live"` clean, then re-run Live suite; commit
-      with a brief imperative message (stage specific files; appsettings.json is gitignored).
 
-### Design notes — `result(job_id, wait)` (finalized 2026-12-14; IMPLEMENTED & GREEN — kept for the `cancel` follow-up)
+#### Design notes (finalized 2026-12-14; IMPLEMENTED & GREEN — kept for the `cancel` follow-up)
 
 All anchors verified against the on-disk `McpServer.cs` (747 lines; line refs below are 1-based).
 Execute in this order:
@@ -115,9 +127,30 @@ Execute in this order:
      `WaitFor` completion for clean teardown.
 - **No Live-test change** for this item (preserves the "exactly one generation-triggering call" rule;
   the Live consult test still drives the legacy sync tool).
-- **Forward-compat for `cancel` (next item)**: it will add a per-job `CancellationTokenSource` and
-  thread a token through `CompleteStreamingAsync` (currently takes none); the result WhenAny then
+
+### [T7] `cancel()` tool
+- [ ] Zero args; cancels the in-flight generation through its
+      `CancellationTokenSource`; a waiting `result(wait=true)` unblocks immediately.
+- **Forward-compat note (from the result design)**: it will add a per-job `CancellationTokenSource`
+  and thread a token through `CompleteStreamingAsync` (currently takes none); the result WhenAny then
   gains the cancel signal. Nothing in the result design blocks that.
+
+### [T8] Tests for the new tools and config
+- [ ] Overlap-rejection, early-unblock (`start` → `result(wait=false)`
+      → `result(wait=true)`), and cancel E2E tests; `ServerConfigTests` for the two new settings
+      (defaults, JSON parsing, clamp). Keep Live tests working (the Live generation test drives
+      `HandleLineAsync` — check what params it must now send; keep the "one generation-triggering
+      call" constraint).
+
+### [T9] `README.md`: document the 3-tool flow
+- [ ] Document the 3-tool flow, `ToolDescription`/`WaitTimeoutSeconds`, and update
+      the client config sample's `alwaysAllow` from `["consult_deep_reasoner"]` to the new tool names.
+
+### [T10] Build, test, and commit validation
+- [ ] `dotnet build` + `dotnet test --filter "Category!=Live"` clean, then re-run Live suite; commit
+      with a brief imperative message (stage specific files; appsettings.json is gitignored).
+
+### Notes — resolved non-issues (don't re-investigate)
 
 Resolved non-issues (don't re-investigate): no `TryGetBoolean`/`TryGetInt` helpers exist anywhere in
 the repo (an earlier note claiming McpServer.cs:426-427 used them was wrong — those lines are the
