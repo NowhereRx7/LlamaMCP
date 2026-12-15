@@ -50,6 +50,9 @@ Do NOT collapse into a single tool with an `action` param.
 
 ## Details
 
+> Convention: each `### [T#]` section can and should contain multiple `- [ ]` sub-tasks — the more
+> bite-size the better, to avoid context overflows. A task is done only when all its sub-tasks are `[x]`.
+
 ### [T1] `LlamaMCP/ServerConfig.cs`: new config properties
 - [x] Add `ToolDescription` + `WaitTimeoutSeconds` properties,
       `DefaultToolDescription`/`DefaultWaitTimeoutSeconds` consts, ctor params (optional, defaulted),
@@ -129,26 +132,32 @@ Execute in this order:
   the Live consult test still drives the legacy sync tool).
 
 ### [T7] `cancel()` tool
-- [ ] Zero args; cancels the in-flight generation through its
+- [ ] Add a per-job `CancellationTokenSource` to `JobState`; thread a token through
+      `CompleteStreamingAsync` (currently takes none).
+- [ ] `cancel()` tool: zero args; cancels the in-flight generation through its
       `CancellationTokenSource`; a waiting `result(wait=true)` unblocks immediately.
-- **Forward-compat note (from the result design)**: it will add a per-job `CancellationTokenSource`
-  and thread a token through `CompleteStreamingAsync` (currently takes none); the result WhenAny then
-  gains the cancel signal. Nothing in the result design blocks that.
+- [ ] Dispatch the `cancel` tool name in `ExecuteToolCallAsync`; the result `WhenAny`
+      gains the cancel signal.
+- **Forward-compat note (from the result design)**: nothing in the result design blocks that.
 
 ### [T8] Tests for the new tools and config
-- [ ] Overlap-rejection, early-unblock (`start` → `result(wait=false)`
-      → `result(wait=true)`), and cancel E2E tests; `ServerConfigTests` for the two new settings
-      (defaults, JSON parsing, clamp). Keep Live tests working (the Live generation test drives
+- [ ] E2E: overlap-rejection test (busy `isError` while a generation is in flight).
+- [ ] E2E: early-unblock flow (`start` → `result(wait=false)` → `result(wait=true)`).
+- [ ] E2E: cancel test (`cancel()` unblocks a waiting `result(wait=true)`).
+- [ ] `ServerConfigTests` for the two new settings (defaults, JSON parsing, clamp).
+- [ ] Keep Live tests working (the Live generation test drives
       `HandleLineAsync` — check what params it must now send; keep the "one generation-triggering
       call" constraint).
 
 ### [T9] `README.md`: document the 3-tool flow
-- [ ] Document the 3-tool flow, `ToolDescription`/`WaitTimeoutSeconds`, and update
-      the client config sample's `alwaysAllow` from `["consult_deep_reasoner"]` to the new tool names.
+- [ ] Document the 3-tool flow (`start`/`result`/`cancel`).
+- [ ] Document `ToolDescription`/`WaitTimeoutSeconds` config settings.
+- [ ] Update the client config sample's `alwaysAllow` from `["consult_deep_reasoner"]` to the new tool names.
 
 ### [T10] Build, test, and commit validation
-- [ ] `dotnet build` + `dotnet test --filter "Category!=Live"` clean, then re-run Live suite; commit
-      with a brief imperative message (stage specific files; appsettings.json is gitignored).
+- [ ] `dotnet build` + `dotnet test --filter "Category!=Live"` clean.
+- [ ] Re-run the Live suite (`Category=Live`).
+- [ ] Commit with a brief imperative message (stage specific files; appsettings.json is gitignored).
 
 ### Notes — resolved non-issues (don't re-investigate)
 
