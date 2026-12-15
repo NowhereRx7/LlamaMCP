@@ -4,6 +4,7 @@
 - `## Tasks` holds one line per task: `- [ ] **[T#] title** -> Ref: ### [T#]`; `## Details` holds the matching `### [T#] title` section with its spec. Task IDs are sequential (next = highest existing + 1) and each title matches between the two sections.
 - Status markers: `[ ]` todo -> `[-]` in progress -> `[x]` done. At most one `[-]` at a time.
 - Edit `PLAN.md` directly with the editor tool (no shell commands), only when new work is agreed upon, an item transitions status, or a major blocker/decision arises. Ignore casual chat.
+- Single-run meta tasks (rules/doc tweaks, quick confirmations) need no `PLAN.md` item — a clear commit message is the record.
 
 ## Workflow
 1. Read `PLAN.md` at the start of every task.
