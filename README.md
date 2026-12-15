@@ -48,7 +48,9 @@ Sample `appsettings.json` (shipped in `E:\LlamaMCP\LlamaMCP\appsettings.json` an
 {
   "BaseUrl": "http://localhost:8080",
   "Model": "default",
-  "LogPath": "status.log"
+  "LogPath": "status.log",
+  "ToolDescription": "Delegate a complex or time-consuming prompt to a secondary LLM server. Runs asynchronously in the background.",
+  "WaitTimeoutSeconds": 900
 }
 ```
 
@@ -57,6 +59,8 @@ Sample `appsettings.json` (shipped in `E:\LlamaMCP\LlamaMCP\appsettings.json` an
 | `BaseUrl` | `http://localhost:8080` | Root URL of the llama-server / OpenAI-compatible API (trailing slash tolerated) |
 | `Model` | `default` | Model name sent with every completion request |
 | `LogPath` | `status.log` (next to the exe) | File where timestamped prefill/generation progress lines are appended. Relative paths resolve against `AppContext.BaseDirectory`. |
+| `ToolDescription` | Generic built-in text (see sample above) | Description advertised for the async `start` tool in `tools/list`. Blank or omitted falls back to the built-in default; values are trimmed. |
+| `WaitTimeoutSeconds` | `900` | Maximum seconds `result(wait=true)` blocks waiting for the in-flight job. Clamped to a minimum of `1`. |
 
 To point at a remote host, just edit `BaseUrl`/`Model` — e.g. `"BaseUrl": "http://my-server:8080"`, `"Model": "deepseek-v4.1-flash"`.
 
