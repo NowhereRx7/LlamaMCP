@@ -37,12 +37,6 @@ Do NOT collapse into a single tool with an `action` param.
 
 ## Tasks
 
-- [x] **[T1] `LlamaMCP/ServerConfig.cs`: new config properties** -> Ref: ### [T1]
-- [x] **[T2] `LlamaMCP/appsettings.json`: new config entries** -> Ref: ### [T2]
-- [x] **[T3] `LlamaMCP/SlotsTracker.cs`: prefill progress properties** -> Ref: ### [T3]
-- [x] **[T4] `McpServer.cs` tool shape: exactly three tools in `tools/list`** -> Ref: ### [T4]
-- [x] **[T5] `start` tool: async execution contract** -> Ref: ### [T5]
-- [x] **[T6] `result(job_id, wait)` tool** -> Ref: ### [T6]
 - [ ] **[T7] `cancel()` tool** -> Ref: ### [T7]
 - [ ] **[T8] Tests for the new tools and config** -> Ref: ### [T8]
 - [ ] **[T9] `README.md`: document the 3-tool flow** -> Ref: ### [T9]
@@ -53,84 +47,6 @@ Do NOT collapse into a single tool with an `action` param.
 > Convention: each `### [T#]` section can and should contain multiple `- [ ]` sub-tasks — the more
 > bite-size the better, to avoid context overflows. A task is done only when all its sub-tasks are `[x]`.
 
-### [T1] `LlamaMCP/ServerConfig.cs`: new config properties
-- [x] Add `ToolDescription` + `WaitTimeoutSeconds` properties,
-      `DefaultToolDescription`/`DefaultWaitTimeoutSeconds` consts, ctor params (optional, defaulted),
-      `ConfigFile` fields parsed from JSON, wired in `Load`.
-
-### [T2] `LlamaMCP/appsettings.json`: new config entries
-- [x] Added `ToolDescription` and `WaitTimeoutSeconds: 900`.
-
-### [T3] `LlamaMCP/SlotsTracker.cs`: prefill progress properties
-- [x] Added `PrefillProcessed`/`PrefillTotal` public properties
-      (null when the key isn't reported) backed by `_processed`/`_total`/`_hasProcessed`/`_hasTotal`,
-      populated inside `Observe` under the lock.
-
-### [T4] `McpServer.cs` tool shape: exactly three tools in `tools/list`
-- [x] `tools/list` serves exactly the three tools; description from
-      `_config.ToolDescription` (currently hardcoded, McpServer.cs:146; make `ToolsListResult` an
-      instance method — currently `static`). Update
-      `E2EProtocolTests.ToolsList_ExposesThreeAsyncTools` (renamed from `ToolsList_ExposesSingleConsultTool`) to assert the 3-tool set.
-
-### [T5] `start` tool: async execution contract
-- [x] 3s `/health` pre-check, then return `{status: "started", job_id, next_action}`
-      immediately; a background task runs the completion. **Reject an overlapping `start`** while a
-      generation is in flight (single in-flight-job guard → busy/`isError` without touching backend).
-
-### [T6] `result(job_id, wait)` tool
-- [x] DONE — `wait=false` → immediate poll snapshot; `wait=true` →
-      `Task.WhenAny(job.GenerationTask, Task.Delay(WaitTimeoutSeconds))`. Payload `{status, job_id,
-      telemetry}` + `output` (completed) / `error` (failed) / `next_action` (timeout); timeout returns
-      `status: "timeout"` with isError. Telemetry via `FormatGeneratedLine` (live stopwatch while
-      non-terminal, frozen `ElapsedSeconds` once settled). 5 E2E tests added, all green (56/56).
-
-#### Design notes (finalized 2026-12-14; IMPLEMENTED & GREEN — kept for the `cancel` follow-up)
-
-All anchors verified against the on-disk `McpServer.cs` (747 lines; line refs below are 1-based).
-Execute in this order:
-
-- **`JobState`** (McpServer.cs:472-486): add `Task? GenerationTask`, `SlotsTracker? Tracker`,
-  `Stopwatch? Stopwatch`, `double ElapsedSeconds` (XML-documented like the existing props).
-- **`HandleStartAsync`** (:373-378): build the generation task *before* registering the job and
-  assign `job.GenerationTask` inside the same `_jobsGate` lock as `_jobs[job.Id]`/`_runningJob`, so a
-  result lookup can never observe a registered job without its task. Replaces the discarded
-  `_ = Task.Run(...)`.
-- **`RunGenerationJobAsync`** (:398-444): publish `job.Tracker`/`job.Stopwatch` under `_jobsGate`
-  right after `CreateSlotsTrackerAsync` + `Stopwatch.StartNew()`; in the terminal lock block also
-  freeze `job.ElapsedSeconds = stopwatch.Elapsed.TotalSeconds`.
-- **Dispatch** (`ExecuteToolCallAsync` :260-264): add a `ResultToolName` branch → `HandleResultAsync`
-  right after the `start` branch (before the legacy `consult_deep_reasoner` path).
-- **`HandleResultAsync`**: missing/blank `job_id` → isError `"Missing required argument 'job_id'."`
-  with zero backend calls; unknown id → isError `$"Unknown job_id: {jobId}"`; parse `wait` as
-  `p?["arguments"]?["wait"]?.GetValue<bool>() ?? false` (same convention as `enable_thinking`).
-  `wait=true` → `Task.WhenAny(job.GenerationTask, Task.Delay(TimeSpan.FromSeconds(_config.WaitTimeoutSeconds)))`;
-  delay wins → timeout payload (isError: true — matches the Busy precedent); otherwise best-effort
-  `await generationTask` in try/catch, then snapshot. `wait=false` → immediate snapshot. Snapshot
-  reads job fields directly (settle writes happen in one lock acquisition; tearing is self-healing).
-- **Payloads** (JSON text inside `ToolResult` content, mirroring the start payload precedent):
-  snapshot `{status, job_id, telemetry}` + `output` (completed) / `error` (failed); timeout
-  `{status:"timeout", job_id, telemetry, next_action}`. `telemetry` =
-  `FormatGeneratedLine(tracker?.DecodedCount ?? 0, elapsed, tracker?.TokensPerSecond)`; elapsed is
-  live via `job.Stopwatch?.Elapsed.TotalSeconds` while running, frozen `job.ElapsedSeconds` once
-  settled. Telemetry test regex: `^generated: \d+ tokens \(\d{2}:\d{2}(, \d+(\.\d+)? tok\/s)?\)$`.
-- **Doc-comment cleanup**: `HandleStartAsync` (:324-331) calls the result tool "a later checklist
-  item" and `GetJobStatus`/`GetJobOutput` (:446-469) say "until the result tool surfaces jobs" —
-  both go stale; keep the seams (E2E tests use them at E2EProtocolTests.cs:422-423,470-471), reword.
-- **Tests** (E2EProtocolTests.cs, new "result tool" section after the start-tool section):
-  1. unknown job_id → isError, `Assert.Empty(stub.Requests)`;
-  2. missing job_id → isError, no backend calls;
-  3. gated-stub lifecycle (mirror `Start_WhileJobInFlight_RejectsDuplicateWithBusyMessage`'s gate):
-     wait=false while gated → status "running" + telemetry-format assert; release gate →
-     `TestSupport.WaitFor(status == "completed")` → wait=false again → "completed" + output
-     "42 is the answer." + telemetry;
-  4. gated stub, wait=true: assert the call is still blocked after a short `Task.WhenAny` delay,
-     `gate.SetResult()`, await it → completed payload (filter stdout lines by id);
-  5. timeout: config `waitTimeoutSeconds: 1` (ctor clamps <1), never-released gate → wait=true
-     answers within a ~5s bound with status "timeout" + telemetry; then release the gate and
-     `WaitFor` completion for clean teardown.
-- **No Live-test change** for this item (preserves the "exactly one generation-triggering call" rule;
-  the Live consult test still drives the legacy sync tool).
-
 ### [T7] `cancel()` tool
 - [ ] Add a per-job `CancellationTokenSource` to `JobState`; thread a token through
       `CompleteStreamingAsync` (currently takes none).
@@ -138,7 +54,6 @@ Execute in this order:
       `CancellationTokenSource`; a waiting `result(wait=true)` unblocks immediately.
 - [ ] Dispatch the `cancel` tool name in `ExecuteToolCallAsync`; the result `WhenAny`
       gains the cancel signal.
-- **Forward-compat note (from the result design)**: nothing in the result design blocks that.
 
 ### [T8] Tests for the new tools and config
 - [ ] E2E: overlap-rejection test (busy `isError` while a generation is in flight).
@@ -173,7 +88,14 @@ display; ranged reads (`start_line`/`end_line`) return true content — use rang
 - `E2EProtocolTests.cs` `UnknownMethod_WithId_ReturnsMethodNotFound` has a latent null-deref pattern
   (`response["error"]!` on a response that may lack the key) — harmless today, worth a guard later.
 
-## History (completed work — pruned 2026-12-14)
+## History (completed work — pruned 2026-12-15)
+
+### Async 3-tool MCP contract — config, tool shape, `start`, `result` (T1–T6, DONE)
+`ServerConfig` gained `ToolDescription`/`WaitTimeoutSeconds` (+ `appsettings.json` entries);
+`SlotsTracker` exposes prefill progress (`PrefillProcessed`/`PrefillTotal`); `McpServer` serves
+exactly three tools with async `start` (3s health pre-check, single in-flight-job guard) and
+`result(job_id, wait)` (`Task.WhenAny` timeout, live→frozen telemetry via `FormatGeneratedLine`).
+Offline suite green at completion (56/56). Detailed design notes pruned — read `McpServer.cs` and git history.
 
 ### Multi-slot `/slots` progress polling + live telemetry (DONE)
 Implemented via new `LlamaMCP/SlotsTracker.cs` (internal, BCL-only): T0 baseline diffing,
