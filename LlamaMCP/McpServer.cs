@@ -38,6 +38,9 @@ public sealed class McpServer : IDisposable
     /// </summary>
     public const string BusyMessageFormat = "A generation is already in flight (job_id={0}); wait for it to finish or cancel it before starting another.";
 
+    /// <summary>Tool error text when <c>cancel</c> is called while no generation is in flight.</summary>
+    public const string NoInFlightMessage = "No generation is currently in flight to cancel.";
+
     private static readonly TimeSpan HealthTimeout = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan DefaultSlotsPollInterval = TimeSpan.FromSeconds(3);
     private const int DefaultMaxTokens = 2048;
@@ -269,6 +272,12 @@ public sealed class McpServer : IDisposable
             return;
         }
 
+        if (string.Equals(name, CancelToolName, StringComparison.Ordinal))
+        {
+            await HandleCancelAsync(id).ConfigureAwait(false);
+            return;
+        }
+
         if (!string.Equals(name, ToolName, StringComparison.Ordinal))
         {
             await WriteAsync(ErrorResponse(id, -32602, $"Unknown tool: {name}")).ConfigureAwait(false);
@@ -306,7 +315,11 @@ public sealed class McpServer : IDisposable
         var pollerTask = PollSlotsAsync(pollCts.Token, tracker, stopwatch);
         try
         {
-            var reply = await CompleteStreamingAsync(question, context, enableThinking, maxTokens, progressToken, tracker, stopwatch).ConfigureAwait(false);
+            // Legacy synchronous path: stdio is processed line-by-line, so cancel()
+            // can never interleave with it — no cancellation token applies here.
+            var reply = await CompleteStreamingAsync(
+                question, context, enableThinking, maxTokens, progressToken, tracker, stopwatch,
+                CancellationToken.None).ConfigureAwait(false);
             await WriteAsync(ToolResult(id, reply, isError: false)).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
@@ -400,8 +413,9 @@ public sealed class McpServer : IDisposable
     /// <summary>
     /// Handles a <c>result</c> tool call: validates the job id (never touching the
     /// backend for validation failures), then snapshots the job's settled outcome
-    /// (<c>wait=false</c>) or blocks until the generation task finishes, is cancelled,
-    /// or <see cref="ServerConfig.WaitTimeoutSeconds"/> elapses (<c>wait=true</c>).
+    /// (<c>wait=false</c>) or blocks until the generation task finishes, the
+    /// <c>cancel</c> tool fires the job's cancellation signal, or
+    /// <see cref="ServerConfig.WaitTimeoutSeconds"/> elapses (<c>wait=true</c>).
     /// Payloads carry live telemetry via <see cref="FormatGeneratedLine"/>.
     /// </summary>
     private async Task HandleResultAsync(JsonNode? id, JsonObject? p)
@@ -436,9 +450,14 @@ public sealed class McpServer : IDisposable
         {
             var generationTask = job.GenerationTask ?? Task.CompletedTask;
             var timeoutTask = Task.Delay(TimeSpan.FromSeconds(_config.WaitTimeoutSeconds));
-            var completed = await Task.WhenAny(generationTask, timeoutTask).ConfigureAwait(false);
+            // Cancel signal: completes the moment the cancel tool fires the job's
+            // CancellationTokenSource, so a blocking wait unblocks immediately even
+            // when the transport ignores cancellation and the generation task lags.
+            var cancelTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var cancelRegistration = job.CancelCts.Token.Register(() => cancelTcs.TrySetResult(true));
+            var completed = await Task.WhenAny(generationTask, timeoutTask, cancelTcs.Task).ConfigureAwait(false);
             timedOut = completed == timeoutTask;
-            if (!timedOut)
+            if (!timedOut && ReferenceEquals(completed, generationTask))
             {
                 try
                 {
@@ -453,6 +472,51 @@ public sealed class McpServer : IDisposable
 
         var snapshot = TakeResultSnapshot(job, timedOut);
         await WriteAsync(ToolResult(id, snapshot.ToJsonString(), isError: timedOut)).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Handles a <c>cancel</c> tool call (zero arguments): fires the in-flight job's
+    /// per-job <see cref="CancellationTokenSource"/>, publishes the terminal
+    /// "cancelled" state (plus the frozen elapsed time) so a waiting
+    /// <c>result(wait=true)</c> unblocks immediately, and echoes the cancelled job
+    /// id. With no generation in flight, responds with
+    /// <see cref="NoInFlightMessage"/>. A second cancel while the cancellation is
+    /// still settling is an idempotent success.
+    /// </summary>
+    private async Task HandleCancelAsync(JsonNode? id)
+    {
+        JobState? job;
+        lock (_jobsGate)
+        {
+            job = _runningJob;
+            if (job is not null && job.Status == "running")
+            {
+                // Publish the terminal state before signalling cancellation, so a
+                // concurrent result(wait=true/…) snapshot observes "cancelled" even
+                // if the transport ignores the token and the generation task lags.
+                job.Status = "cancelled";
+                if (job.Stopwatch is { } stopwatch)
+                {
+                    job.ElapsedSeconds = stopwatch.Elapsed.TotalSeconds;
+                }
+            }
+        }
+
+        if (job is null)
+        {
+            await WriteAsync(ToolResult(id, NoInFlightMessage, isError: true)).ConfigureAwait(false);
+            return;
+        }
+
+        // Cancel outside the lock: registered callbacks may re-enter server state.
+        job.CancelCts.Cancel();
+
+        var payload = new JsonObject
+        {
+            ["status"] = "cancelled",
+            ["job_id"] = job.Id
+        };
+        await WriteAsync(ToolResult(id, payload.ToJsonString(), isError: false)).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -522,7 +586,9 @@ public sealed class McpServer : IDisposable
         string? error = null;
         try
         {
-            output = await CompleteStreamingAsync(prompt, context, enableThinking, maxTokens, progressToken, tracker, stopwatch).ConfigureAwait(false);
+            output = await CompleteStreamingAsync(
+                prompt, context, enableThinking, maxTokens, progressToken, tracker, stopwatch,
+                job.CancelCts.Token).ConfigureAwait(false);
             status = "completed";
         }
         catch (OperationCanceledException)
@@ -613,6 +679,14 @@ public sealed class McpServer : IDisposable
 
         /// <summary>Total elapsed generation seconds, frozen when the job settles (0 while running).</summary>
         public double ElapsedSeconds { get; set; }
+
+        /// <summary>
+        /// Per-job cancellation source fired by the <c>cancel</c> tool; its token is
+        /// threaded through the streaming completion. Intentionally never disposed:
+        /// job entries live for the server's lifetime, and disposing would turn a
+        /// late <c>cancel()</c> into an <see cref="ObjectDisposedException"/>.
+        /// </summary>
+        public CancellationTokenSource CancelCts { get; } = new();
     }
 
     /// <summary>
@@ -728,10 +802,13 @@ public sealed class McpServer : IDisposable
     /// <summary>
     /// Streams POST {BaseUrl}/v1/chat/completions (stream: true SSE) and
     /// assembles the reply, emitting MCP notifications/progress when requested.
+    /// <paramref name="cancellationToken"/> aborts the request and the read loop
+    /// when the job's <c>cancel</c> tool fires; the legacy synchronous path passes
+    /// <see cref="CancellationToken.None"/>.
     /// </summary>
     private async Task<string> CompleteStreamingAsync(
         string question, string context, bool enableThinking, int maxTokens, JsonNode? progressToken,
-        SlotsTracker tracker, Stopwatch stopwatch)
+        SlotsTracker tracker, Stopwatch stopwatch, CancellationToken cancellationToken)
     {
         var payload = new JsonObject
         {
@@ -755,7 +832,7 @@ public sealed class McpServer : IDisposable
 
         var totalTokens = 0;
         var reply = new StringBuilder();
-        using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
+        using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
 
         var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
@@ -763,7 +840,7 @@ public sealed class McpServer : IDisposable
 
         while (true)
         {
-            var line = await reader.ReadLineAsync().ConfigureAwait(false);
+            var line = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
             if (line is null)
             {
                 break;

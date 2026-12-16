@@ -43,7 +43,7 @@ Do NOT collapse into a single tool with an `action` param.
 
 ## Tasks
 
-- [ ] **[T7] `cancel()` tool** -> Ref: ### [T7]
+- [x] **[T7] `cancel()` tool** -> Ref: ### [T7]
 - [ ] **[T8] Tests for the new tools and config** -> Ref: ### [T8]
 - [ ] **[T9] `README.md`: document the 3-tool flow** -> Ref: ### [T9]
 - [ ] **[T10] Build, test, and commit validation** -> Ref: ### [T10]
@@ -54,11 +54,11 @@ Do NOT collapse into a single tool with an `action` param.
 > bite-size the better, to avoid context overflows. A task is done only when all its sub-tasks are `[x]`.
 
 ### [T7] `cancel()` tool
-- [ ] Add a per-job `CancellationTokenSource` to `JobState`; thread a token through
+- [x] Add a per-job `CancellationTokenSource` to `JobState`; thread a token through
       `CompleteStreamingAsync` (currently takes none).
-- [ ] `cancel()` tool: zero args; cancels the in-flight generation through its
+- [x] `cancel()` tool: zero args; cancels the in-flight generation through its
       `CancellationTokenSource`; a waiting `result(wait=true)` unblocks immediately.
-- [ ] Dispatch the `cancel` tool name in `ExecuteToolCallAsync`; the result `WhenAny`
+- [x] Dispatch the `cancel` tool name in `ExecuteToolCallAsync`; the result `WhenAny`
       gains the cancel signal.
 
 ### [T8] Tests for the new tools and config
