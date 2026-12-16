@@ -1,6 +1,6 @@
 # PLAN — LlamaMCP
 
-Status: **IN PROGRESS — async 3-tool MCP contract (`start`/`result`/`cancel`)** (config groundwork done; McpServer/tests/README remaining). Last verified green state: **47/47 offline tests + 3/3 Live tests passing** (2026-12-14 against the configured Live backend — URL lives in the gitignored `appsettings.json`). **Do NOT trust the green state until the Active TODO below is finished and build+test pass again.**
+Status: **IN PROGRESS — async 3-tool MCP contract (`start`/`result`/`cancel`)**. Do NOT trust any green state until the open tasks below pass build+test.
 - Offline (default, no backend needed): `dotnet test E:\LlamaMCP\LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category!=Live"`
 - Live (needs reachable llama-server): `dotnet test E:\LlamaMCP\LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category=Live"` — takes ~3.5 min; the backend is slow to answer, **not hung** when it looks idle.
 
@@ -18,6 +18,8 @@ Status: **IN PROGRESS — async 3-tool MCP contract (`start`/`result`/`cancel`)*
 - The configured Live backend's model is **HUGE and slow**. Live payloads stay minimal — short question, no context,
   `max_tokens: 64`, thinking off — and the suite contains exactly one generation-triggering call; the
   generation test is bounded by a 10-minute guard. Keep any new Live test equally cheap.
+- **Always ask before running Live tests** (use the `ask_question` tool) — they are slow and hit the
+  shared backend; offline tests may run without asking.
 - `LlamaMCP/appsettings.json` is **untracked from git / gitignored** (it will hold local-network
   secrets); recreate from the README sample on a fresh clone. `ProjectReference` does **not** flow
   content files across projects — the test csproj links it explicitly (`Condition="Exists(...)"`).
