@@ -645,4 +645,104 @@ public sealed class E2EProtocolTests
         gate.SetResult();
         TestSupport.WaitFor(() => server.GetJobStatus(jobId) == "completed", TimeSpan.FromSeconds(10));
     }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task Result_EarlyUnblockFlow_WaitFalseSnapshotsThenWaitTrueBlocks()
+    {
+        // The documented early-unblock flow: start -> result(wait=false) -> result(wait=true).
+        var gate = new TaskCompletionSource();
+        var stub = GatedCompletionStub(gate);
+        var progress = new InMemoryProgressLogger();
+        using var server = NewServer(stub, progress, out var stdout);
+        server.SlotsPollInterval = TimeSpan.FromMilliseconds(25);
+
+        var jobId = await StartJobAsync(server, stdout);
+
+        // wait=false answers immediately with a running snapshot while the POST is gated.
+        await server.HandleLineAsync(TestSupport.MakeToolsCall(2, new JsonObject { ["job_id"] = jobId }, toolName: McpServer.ResultToolName));
+        var running = ResultPayload(Assert.Single(TestSupport.ParseLines(stdout).Skip(1)));
+        Assert.Equal("running", running["status"]!.GetValue<string>());
+        Assert.Equal(jobId, running["job_id"]!.GetValue<string>());
+        Assert.Matches(TelemetryPattern, running["telemetry"]!.GetValue<string>());
+        Assert.False(running.ContainsKey("output")); // no output while unsettled
+
+        // wait=true blocks until the generation finishes — it must not respond while gated.
+        var waitCall = server.HandleLineAsync(TestSupport.MakeToolsCall(3,
+            new JsonObject { ["job_id"] = jobId, ["wait"] = true }, toolName: McpServer.ResultToolName));
+        await Task.Delay(250);
+        Assert.False(waitCall.IsCompleted, "wait=true responded before the generation finished.");
+
+        gate.SetResult();
+        await waitCall;
+
+        var completed = ResultPayload(Assert.Single(TestSupport.ParseLines(stdout).Skip(2)));
+        Assert.Equal("completed", completed["status"]!.GetValue<string>());
+        Assert.Equal("42 is the answer.", completed["output"]!.GetValue<string>());
+        Assert.Matches(TelemetryPattern, completed["telemetry"]!.GetValue<string>());
+    }
+
+    // ---------- cancel tool (async execution contract) ----------
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task Cancel_UnblocksWaitingResult_ReportsCancelled()
+    {
+        // The gated completion is never released during the assertions: the background
+        // generation stays parked, so the cancel-driven unblock is deterministic.
+        var gate = new TaskCompletionSource();
+        var stub = GatedCompletionStub(gate);
+        var progress = new InMemoryProgressLogger();
+        using var server = NewServer(stub, progress, out var stdout);
+        server.SlotsPollInterval = TimeSpan.FromMilliseconds(25);
+
+        var jobId = await StartJobAsync(server, stdout);
+
+        // A blocking result call stays pending while the generation is gated.
+        var waitCall = server.HandleLineAsync(TestSupport.MakeToolsCall(2,
+            new JsonObject { ["job_id"] = jobId, ["wait"] = true }, toolName: McpServer.ResultToolName));
+        await Task.Delay(250);
+        Assert.False(waitCall.IsCompleted, "result(wait=true) responded before cancel().");
+
+        // cancel() answers with the cancelled job id and unblocks the waiting result.
+        await server.HandleLineAsync(TestSupport.MakeToolsCall(3, new JsonObject(), toolName: McpServer.CancelToolName));
+        var cancelLine = Assert.Single(TestSupport.ParseLines(stdout).Skip(1));
+        Assert.False(cancelLine["result"]!.AsObject()["isError"]!.GetValue<bool>());
+        var cancelPayload = ResultPayload(cancelLine);
+        Assert.Equal("cancelled", cancelPayload["status"]!.GetValue<string>());
+        Assert.Equal(jobId, cancelPayload["job_id"]!.GetValue<string>());
+
+        // The waiting result call completes promptly thanks to the cancel signal.
+        await waitCall;
+        var settledPayload = ResultPayload(Assert.Single(TestSupport.ParseLines(stdout).Skip(2)));
+        Assert.Equal("cancelled", settledPayload["status"]!.GetValue<string>());
+        Assert.Matches(TelemetryPattern, settledPayload["telemetry"]!.GetValue<string>());
+
+        // A second cancel while the cancellation is still settling is an idempotent success.
+        await server.HandleLineAsync(TestSupport.MakeToolsCall(4, new JsonObject(), toolName: McpServer.CancelToolName));
+        var secondCancelPayload = ResultPayload(Assert.Single(TestSupport.ParseLines(stdout).Skip(3)));
+        Assert.Equal("cancelled", secondCancelPayload["status"]!.GetValue<string>());
+        Assert.Equal(jobId, secondCancelPayload["job_id"]!.GetValue<string>());
+
+        // Clean teardown: release the gate so the background job settles on its own.
+        gate.SetResult();
+        TestSupport.WaitFor(() => server.GetJobStatus(jobId) is "completed" or "cancelled" or "failed", TimeSpan.FromSeconds(10));
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task Cancel_WithNoInFlightJob_ReturnsIsErrorWithoutBackendCall()
+    {
+        var stub = new StubHttpMessageHandler(_ => TestSupport.Ok());
+        var progress = new InMemoryProgressLogger();
+        using var server = NewServer(stub, progress, out var stdout);
+
+        await server.HandleLineAsync(TestSupport.MakeToolsCall(1, new JsonObject(), toolName: McpServer.CancelToolName));
+
+        var response = Assert.Single(TestSupport.ParseLines(stdout));
+        var result = response["result"]!.AsObject();
+        Assert.True(result["isError"]!.GetValue<bool>());
+        Assert.Equal(McpServer.NoInFlightMessage, result["content"]!.AsArray()[0]!.AsObject()["text"]!.GetValue<string>());
+        Assert.Empty(stub.Requests); // cancel never touches the backend
+    }
 }

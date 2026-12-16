@@ -82,6 +82,8 @@ public sealed class ServerConfigTests : IDisposable
         Assert.Equal(ServerConfig.DefaultBaseUrl, cfg.BaseUrl);
         Assert.Equal(ServerConfig.DefaultModel, cfg.Model);
         Assert.Equal(ServerConfig.DefaultLogPath, cfg.LogPath);
+        Assert.Equal(ServerConfig.DefaultToolDescription, cfg.ToolDescription);
+        Assert.Equal(ServerConfig.DefaultWaitTimeoutSeconds, cfg.WaitTimeoutSeconds);
     }
 
     [Fact]
@@ -162,6 +164,8 @@ public sealed class ServerConfigTests : IDisposable
         Assert.Equal("only-model-set", cfg.Model);
         Assert.Equal(ServerConfig.DefaultBaseUrl, cfg.BaseUrl);
         Assert.Equal(ServerConfig.DefaultLogPath, cfg.LogPath);
+        Assert.Equal(ServerConfig.DefaultToolDescription, cfg.ToolDescription);
+        Assert.Equal(ServerConfig.DefaultWaitTimeoutSeconds, cfg.WaitTimeoutSeconds);
     }
 
     [Fact]
@@ -221,5 +225,76 @@ public sealed class ServerConfigTests : IDisposable
                 File.Delete(logPath);
             }
         }
+    }
+
+    // ---------- Async-contract settings: ToolDescription / WaitTimeoutSeconds ----------
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public void Ctor_NewSettings_ApplyBuiltInDefaults()
+    {
+        var cfg = new ServerConfig("http://localhost:8080", "m", "status.log");
+
+        Assert.Equal(ServerConfig.DefaultToolDescription, cfg.ToolDescription);
+        Assert.Equal(ServerConfig.DefaultWaitTimeoutSeconds, cfg.WaitTimeoutSeconds);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    [InlineData(int.MinValue)]
+    [Trait("Category", "Unit")]
+    public void Ctor_WaitTimeoutBelowOne_ClampsToOne(int waitTimeoutSeconds)
+    {
+        var cfg = new ServerConfig("http://localhost:8080", "m", "status.log", waitTimeoutSeconds: waitTimeoutSeconds);
+
+        Assert.Equal(1, cfg.WaitTimeoutSeconds);
+    }
+
+    [Theory]
+    [InlineData(1, 1)]
+    [InlineData(42, 42)]
+    [InlineData(900, 900)]
+    [Trait("Category", "Unit")]
+    public void Ctor_WaitTimeoutAtOrAboveOne_IsKept(int given, int expected)
+    {
+        var cfg = new ServerConfig("http://localhost:8080", "m", "status.log", waitTimeoutSeconds: given);
+
+        Assert.Equal(expected, cfg.WaitTimeoutSeconds);
+    }
+
+    [Theory]
+    [InlineData("  custom description  ", "custom description")] // trimmed
+    [InlineData("", null)] // blank falls back to the default
+    [InlineData(null, null)]
+    [Trait("Category", "Unit")]
+    public void Ctor_ToolDescription_IsTrimmedAndBlankFallsBackToDefault(string? given, string? expected)
+    {
+        var cfg = new ServerConfig("http://localhost:8080", "m", "status.log", toolDescription: given);
+
+        Assert.Equal(expected ?? ServerConfig.DefaultToolDescription, cfg.ToolDescription);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public void Load_ConfigFile_AppliesAndNormalizesNewSettings()
+    {
+        var path = WriteTempConfig("""{"toolDescription": "  custom desc  ", "waitTimeoutSeconds": 42}""");
+
+        var cfg = ServerConfig.Load(["--config", path]);
+
+        Assert.Equal("custom desc", cfg.ToolDescription); // trimmed, like every other string setting
+        Assert.Equal(42, cfg.WaitTimeoutSeconds);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public void Load_ConfigFile_WaitTimeoutBelowOne_ClampsToOne()
+    {
+        var path = WriteTempConfig("""{"waitTimeoutSeconds": 0}""");
+
+        var cfg = ServerConfig.Load(["--config", path]);
+
+        Assert.Equal(1, cfg.WaitTimeoutSeconds);
     }
 }

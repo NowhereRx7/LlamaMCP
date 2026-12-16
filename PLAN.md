@@ -45,7 +45,7 @@ Do NOT collapse into a single tool with an `action` param.
 ## Tasks
 
 - [x] **[T7] `cancel()` tool** -> Ref: ### [T7]
-- [ ] **[T8] Tests for the new tools and config** -> Ref: ### [T8]
+- [x] **[T8] Tests for the new tools and config** -> Ref: ### [T8]
 - [ ] **[T9] `README.md`: document the 3-tool flow** -> Ref: ### [T9]
 - [ ] **[T10] Build, test, and commit validation** -> Ref: ### [T10]
 
@@ -63,13 +63,14 @@ Do NOT collapse into a single tool with an `action` param.
       gains the cancel signal.
 
 ### [T8] Tests for the new tools and config
-- [ ] E2E: overlap-rejection test (busy `isError` while a generation is in flight).
-- [ ] E2E: early-unblock flow (`start` → `result(wait=false)` → `result(wait=true)`).
-- [ ] E2E: cancel test (`cancel()` unblocks a waiting `result(wait=true)`).
-- [ ] `ServerConfigTests` for the two new settings (defaults, JSON parsing, clamp).
-- [ ] Keep Live tests working (the Live generation test drives
+- [x] E2E: overlap-rejection test (busy `isError` while a generation is in flight) — covered by the pre-existing `Start_WhileJobInFlight_RejectsDuplicateWithBusyMessage`.
+- [x] E2E: early-unblock flow (`start` → `result(wait=false)` → `result(wait=true)`) — `Result_EarlyUnblockFlow_WaitFalseSnapshotsThenWaitTrueBlocks`.
+- [x] E2E: cancel test (`cancel()` unblocks a waiting `result(wait=true)`) — `Cancel_UnblocksWaitingResult_ReportsCancelled` + `Cancel_WithNoInFlightJob_ReturnsIsErrorWithoutBackendCall`.
+- [x] `ServerConfigTests` for the two new settings (defaults, JSON parsing, clamp, trim/blank fallback).
+- [x] Keep Live tests working (the Live generation test drives
       `HandleLineAsync` — check what params it must now send; keep the "one generation-triggering
-      call" constraint).
+      call" constraint). — rewritten to the `start` → `result(wait=true)` contract; offline green,
+      Live run deferred to T10 (user decision).
 
 ### [T9] `README.md`: document the 3-tool flow
 - [ ] Document the 3-tool flow (`start`/`result`/`cancel`).

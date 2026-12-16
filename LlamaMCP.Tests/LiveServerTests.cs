@@ -60,7 +60,7 @@ public sealed class LiveServerTests
 
     [Fact]
     [Trait("Category", "Live")]
-    public async Task ConsultDeepReasoner_ShortCall_ReturnsNonErrorContent()
+    public async Task StartResultFlow_ShortGeneration_CompletesWithOutput()
     {
         var config = LoadLiveConfig();
         var progress = new InMemoryProgressLogger();
@@ -68,31 +68,53 @@ public sealed class LiveServerTests
         using var server = new McpServer(config, progress, new SocketsHttpHandler(), stdout);
         server.SlotsPollInterval = TimeSpan.FromSeconds(5); // keep the background poller quiet
 
-        // Minimal payload on purpose (see class constraint): short question, no context,
+        // Minimal payload on purpose (see class constraint): short prompt, no context,
         // thinking off (default), max_tokens capped at 64 — the model only owes one word.
-        var call = server.HandleLineAsync(TestSupport.MakeToolsCall(1, new JsonObject
+        // 1. start: answers immediately with the started payload (health pre-check ~3s)
+        //    while the generation runs in the background. This is the suite's single
+        //    generation-triggering call.
+        await server.HandleLineAsync(TestSupport.MakeToolsCall(1, new JsonObject
         {
-            ["question"] = "Reply with a single word: what is 2 + 2?",
+            ["prompt"] = "Reply with a single word: what is 2 + 2?",
             ["max_tokens"] = 64
-        }));
+        }, toolName: McpServer.StartToolName));
 
-        // Bound the wait so a stalled/slow backend fails fast instead of hanging the
-        // suite. In parallel, watch GET {BaseUrl}/slots — the same liveness signal
-        // the app polls — so a failure message can say whether the backend was
-        // actively decoding (slow) or dead (stalled).
+        var started = Assert.Single(TestSupport.ParseLines(stdout));
+        Assert.Null(started["error"]);
+        var startedResult = started["result"]!.AsObject();
+        Assert.False(startedResult["isError"]!.GetValue<bool>());
+        var startedPayload = JsonNode.Parse(startedResult["content"]!.AsArray()[0]!.AsObject()["text"]!.GetValue<string>())!.AsObject();
+        Assert.Equal("started", startedPayload["status"]!.GetValue<string>());
+        var jobId = startedPayload["job_id"]!.GetValue<string>();
+        Assert.False(string.IsNullOrWhiteSpace(jobId));
+
+        // 2. result(wait=true): blocks until the generation settles. Bound the wait so
+        //    a stalled/slow backend fails fast instead of hanging the suite. In parallel,
+        //    watch GET {BaseUrl}/slots — the same liveness signal the app polls — so a
+        //    failure message can say whether the backend was actively decoding (slow)
+        //    or dead (stalled).
+        var resultCall = server.HandleLineAsync(TestSupport.MakeToolsCall(2, new JsonObject
+        {
+            ["job_id"] = jobId,
+            ["wait"] = true
+        }, toolName: McpServer.ResultToolName));
+
         using var watcher = new SlotActivityWatcher(config.BaseUrl, TimeSpan.FromSeconds(5));
-        var finished = await Task.WhenAny(call, Task.Delay(LiveGenerationTimeout));
+        var finished = await Task.WhenAny(resultCall, Task.Delay(LiveGenerationTimeout));
         var diagnosis = watcher.StopAndSummarize();
         Assert.True(
-            ReferenceEquals(call, finished),
+            ReferenceEquals(resultCall, finished),
             $"Generation did not complete within {LiveGenerationTimeout}. {diagnosis}");
-        await call; // surface any transport exception
+        await resultCall; // surface any transport exception
 
-        var response = Assert.Single(TestSupport.ParseLines(stdout));
+        // 3. The settled payload carries the completion text.
+        var response = Assert.Single(TestSupport.ParseLines(stdout).Skip(1));
         Assert.Null(response["error"]);
         var result = response["result"]!.AsObject();
         Assert.False(result["isError"]!.GetValue<bool>());
-        var text = result["content"]!.AsArray()[0]!.AsObject()["text"]!.GetValue<string>();
-        Assert.False(string.IsNullOrWhiteSpace(text));
+        var payload = JsonNode.Parse(result["content"]!.AsArray()[0]!.AsObject()["text"]!.GetValue<string>())!.AsObject();
+        Assert.Equal("completed", payload["status"]!.GetValue<string>());
+        var output = payload["output"]?.GetValue<string>();
+        Assert.False(string.IsNullOrWhiteSpace(output));
     }
 }
