@@ -94,8 +94,12 @@ ranged reads (`start_line`/`end_line`) for larger files.
   per README) and that `publish\appsettings.json` exists next to the exe.
 - `E2EProtocolTests.cs` `UnknownMethod_WithId_ReturnsMethodNotFound` has a latent null-deref pattern
   (`response["error"]!` on a response that may lack the key) — harmless today, worth a guard later.
-- If a formal design document (e.g. `DESIGN.md`) is ever wanted: it could be recreated from git commit
-  messages + previous `PLAN.md` versions — separate discussion, not now.
+- If a formal design document (e.g. `DESIGN.md`) is ever wanted: recreate from git commit messages +
+  previous `PLAN.md` versions. Notes for the necessity discussion: there are no GitHub issues/PRs to
+  cite in commits yet — that only changes with easy agent-side issue/PR access and/or the project going
+  public, at which point issues/PRs may partly supplant a design doc; and README already carries many
+  design choices, though not always the decisions behind them (some were just choices) — weigh what a
+  design doc would add on top of that before writing one.
 
 ## History (completed work — pruned 2026-12-15)
 
