@@ -31,8 +31,8 @@ Status: **IN PROGRESS — async 3-tool MCP contract (`start`/`result`/`cancel`)*
 - `LlamaMCP/appsettings.json` is **untracked from git / gitignored** (it will hold local-network
   secrets); recreate from the README sample on a fresh clone. `ProjectReference` does **not** flow
   content files across projects — the test csproj links it explicitly (`Condition="Exists(...)"`).
-- `README.md` (`E:\LlamaMCP\README.md`) is the spec source of truth for config behavior; keep in sync.
-- The original prompt/spec text is not saved in the repo — consider adding it (e.g. `PROMPT.md`).
+- `README.md` (`E:\LlamaMCP\README.md`) is end-user and developer documentation, not the requirements source of truth. Keep it in sync with actual behavior (it still describes the pre-async single-tool contract until T9 lands).
+- Requirements live and die in PLAN.md: the never-pruned Fixed requirements section plus open tasks' Details sections; completed groups fold into one-line History entries, and PLAN.md's git history preserves the evolution across the project's several requirements prompts. Verbatim prompt text is not saved in the repo, and a separate PROMPT.md/requirements doc was deliberately declined — a second living document would compete with PLAN.md as the source of truth.
 
 ## Fixed requirements — async 3-tool MCP contract (`start` / `result` / `cancel`)
 
