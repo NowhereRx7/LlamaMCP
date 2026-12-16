@@ -20,6 +20,8 @@ Status: **IN PROGRESS — async 3-tool MCP contract (`start`/`result`/`cancel`)*
 - Shell is **Windows PowerShell 5.1 (Desktop edition)**, not PowerShell 7: chain commands with `;`
   (`&&`/`||` throw `ParserError`). `$LASTEXITCODE` is only set by native exes (`dotnet`), not
   cmdlets; the harness exit-code field is unreliable. Only the final terminal screen of a batch is visible.
+- Unbounded `read_files` is capped (~2000 lines / ~47k chars per read); use ranged reads
+  (`start_line`/`end_line`) for larger files.
 - Test stack: xUnit 2.9.3 + Microsoft.NET.Test.Sdk 17.14.1 (test-only). The app project keeps **zero
   third-party runtime NuGet dependencies** (BCL only). Tests are split by `[Trait("Category", ...)]`:
   `Unit` (offline/deterministic) vs `Live` (needs reachable llama-server; see `LiveServerTests.cs`).
@@ -32,6 +34,7 @@ Status: **IN PROGRESS — async 3-tool MCP contract (`start`/`result`/`cancel`)*
   file is absent — and is **untracked/gitignored** here because it may hold local-network secrets;
   recreate from the README sample only when a non-default backend is needed. `ProjectReference` does **not** flow
   content files across projects — the test csproj links it explicitly (`Condition="Exists(...)"`).
+- Config JSON parsing is plain `System.Text.Json`: `JsonSerializer.Deserialize<ConfigFile>` in `ServerConfig.ReadFile` (case-insensitive; nullable DTO props + `Pick`/constructor clamping supply defaults). There are **no `TryGetBoolean`/`TryGetInt` helpers** anywhere in the repo — resolved non-issue, don't go looking for them.
 - `README.md` (`E:\LlamaMCP\README.md`) together with code comments is the real documentation; PLAN.md is an intermediate, temporary working space until everything is in sync. Keep it in sync with actual behavior (synced to the async 3-tool contract as of T9).
 - Requirements take shape in PLAN.md while work is in progress (Fixed requirements + open task Details sections), then get pruned away once README + code comments carry them — PLAN.md stays a lean tasks & details checklist, not an archive. Its git history preserves the evolution across the project's several requirements prompts; verbatim prompt text is not saved in the repo, and a separate PROMPT.md/requirements doc was deliberately declined.
 
@@ -81,13 +84,6 @@ Do NOT collapse into a single tool with an `action` param.
 - [x] `dotnet build` + `dotnet test --filter "Category!=Live"` clean — build succeeded; offline suite 71/71 green.
 - [x] Re-run the Live suite (`Category=Live`) — 3/3 green (~62s).
 - [x] Commit with a brief imperative message (stage specific files; appsettings.json is gitignored).
-
-### Notes — resolved non-issues (don't re-investigate)
-
-Resolved non-issues (don't re-investigate): no `TryGetBoolean`/`TryGetInt` helpers exist anywhere in
-the repo (an earlier note claiming McpServer.cs:426-427 used them was wrong — those lines are the
-poller await). Tooling: unbounded `read_files` is capped (~2000 lines / ~47k chars per read); use
-ranged reads (`start_line`/`end_line`) for larger files.
 
 ## Open follow-ups (not blocking)
 - Confirm `E:\LlamaMCP\publish\` reflects the final build
