@@ -4,6 +4,14 @@ Status: **IN PROGRESS — async 3-tool MCP contract (`start`/`result`/`cancel`)*
 - Offline (default, no backend needed): `dotnet test E:\LlamaMCP\LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category!=Live"`
 - Live (needs reachable llama-server): `dotnet test E:\LlamaMCP\LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category=Live"` — takes ~3.5 min; the backend is slow to answer, **not hung** when it looks idle.
 
+## How to maintain this file — never prune this section
+
+- Layout: `## Tasks` — one line per task: `- [ ] **[T#] title** -> Ref: ### [T#]`; `## Details` — matching `### [T#] title` spec sections (IDs sequential; titles match across both). Specs reference symbol names, not line numbers — line refs rot as code changes.
+- Markers: `[ ]` todo -> `[-]` in progress -> `[x]` done, on both Tasks lines and sub-tasks; at most one `[-]` at a time. More bite-size sub-tasks = less context overflow. A task is done only when all its sub-tasks are `[x]` and build+test pass.
+- Workflow: read this file at the start of every task (not casual chat). New work: add its Tasks line + Details spec, then commit and push `PLAN.md` before any code change. One item at a time (resume an existing `[-]` first; else mark the next one `[-]` before editing). Follow its spec strictly; if the spec is wrong/incomplete, update that Details section (commit the doc change) instead of improvising.
+- Commits: on `dotnet build` + `dotnet test` passing, mark `[x]` in the same commit that stages the changed files; never commit failing code (the item stays `[-]`). Edit `PLAN.md` with the editor tool (never shell); stage changed files by explicit path (never `git add .`); brief imperative message; push via git MCP tools. Single-run meta tasks need no item — the commit message is the record.
+- Cleanup: working queue, not archive — keep ≤ ~150 lines. When a group of related tasks is complete (all `[x]`, green): delete their Tasks lines and Details sections, replacing them with a one-line `## History` entry (what was built + key files/symbols), in the same commit as the group's final `[x]`. Never prune: this section, the Status/test-commands preamble, Environment & conventions, Fixed requirements, open task specs, open follow-ups. The durable record is git history + code.
+
 ## Environment & conventions
 
 - Windows, .NET 10 SDK; solution at `E:\LlamaMCP\LlamaMCP.slnx`. Repo layout is nested
