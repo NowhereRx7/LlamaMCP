@@ -47,7 +47,7 @@ Do NOT collapse into a single tool with an `action` param.
 - [x] **[T7] `cancel()` tool** -> Ref: ### [T7]
 - [x] **[T8] Tests for the new tools and config** -> Ref: ### [T8]
 - [x] **[T9] `README.md`: document the 3-tool flow** -> Ref: ### [T9]
-- [ ] **[T10] Build, test, and commit validation** -> Ref: ### [T10]
+- [x] **[T10] Build, test, and commit validation** -> Ref: ### [T10]
 
 ## Details
 
@@ -78,9 +78,9 @@ Do NOT collapse into a single tool with an `action` param.
 - [x] Update the client config sample's `alwaysAllow` from `["consult_deep_reasoner"]` to the new tool names.
 
 ### [T10] Build, test, and commit validation
-- [ ] `dotnet build` + `dotnet test --filter "Category!=Live"` clean.
-- [ ] Re-run the Live suite (`Category=Live`).
-- [ ] Commit with a brief imperative message (stage specific files; appsettings.json is gitignored).
+- [x] `dotnet build` + `dotnet test --filter "Category!=Live"` clean — build succeeded; offline suite 71/71 green.
+- [x] Re-run the Live suite (`Category=Live`) — 3/3 green (~62s).
+- [x] Commit with a brief imperative message (stage specific files; appsettings.json is gitignored).
 
 ### Notes — resolved non-issues (don't re-investigate)
 
