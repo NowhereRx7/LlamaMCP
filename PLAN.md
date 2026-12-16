@@ -10,7 +10,7 @@ Status: **IN PROGRESS — async 3-tool MCP contract (`start`/`result`/`cancel`)*
 - Markers: `[ ]` todo -> `[-]` in progress -> `[x]` done, on both Tasks lines and sub-tasks; at most one `[-]` at a time. More bite-size sub-tasks = less context overflow. A task is done only when all its sub-tasks are `[x]` and build+test pass.
 - Workflow: read this file at the start of every task (not casual chat). New work: add its Tasks line + Details spec, then commit and push `PLAN.md` before any code change. One item at a time (resume an existing `[-]` first; else mark the next one `[-]` before editing). Follow its spec strictly; if the spec is wrong/incomplete, update that Details section (commit the doc change) instead of improvising.
 - Commits: on `dotnet build` + `dotnet test` passing, mark `[x]` in the same commit that stages the changed files; never commit failing code (the item stays `[-]`). Edit `PLAN.md` with the editor tool (never shell); stage changed files by explicit path (never `git add .`); brief imperative message; push via git MCP tools. Single-run meta tasks need no item — the commit message is the record.
-- Cleanup: working queue, not archive — keep ≤ ~150 lines. When a group of related tasks is complete (all `[x]`, green): delete their Tasks lines and Details sections, replacing them with a one-line `## History` entry (what was built + key files/symbols), in the same commit as the group's final `[x]`. Never prune: this section, the Status/test-commands preamble, Environment & conventions, Fixed requirements, open task specs, open follow-ups. The durable record is git history + code.
+- Cleanup: working queue, not archive — keep ≤ ~150 lines. PLAN.md is an intermediate, temporary working space; the real documentation is code comments + README.md. When a group of related tasks is complete (all `[x]`, green): delete their Tasks lines and Details sections, replacing them with a one-line `## History` entry (what was built + key files/symbols), in the same commit as the group's final `[x]`. Prune the Fixed requirements section once its contract is fully carried by README + code comments. Never prune: this section, the Status/test-commands preamble, Environment & conventions, open task specs, open follow-ups. The durable record is git history + code comments + README.
 
 ## Environment & conventions
 
@@ -28,11 +28,12 @@ Status: **IN PROGRESS — async 3-tool MCP contract (`start`/`result`/`cancel`)*
   generation test is bounded by a 10-minute guard. Keep any new Live test equally cheap.
 - **Always ask before running Live tests** (use the `ask_question` tool) — they are slow and hit the
   shared backend; offline tests may run without asking.
-- `LlamaMCP/appsettings.json` is **untracked from git / gitignored** (it will hold local-network
-  secrets); recreate from the README sample on a fresh clone. `ProjectReference` does **not** flow
+- `LlamaMCP/appsettings.json` is **optional** — the app starts on built-in generic defaults when the
+  file is absent — and is **untracked/gitignored** here because it may hold local-network secrets;
+  recreate from the README sample only when a non-default backend is needed. `ProjectReference` does **not** flow
   content files across projects — the test csproj links it explicitly (`Condition="Exists(...)"`).
-- `README.md` (`E:\LlamaMCP\README.md`) is end-user and developer documentation, not the requirements source of truth. Keep it in sync with actual behavior (it still describes the pre-async single-tool contract until T9 lands).
-- Requirements live and die in PLAN.md: the never-pruned Fixed requirements section plus open tasks' Details sections; completed groups fold into one-line History entries, and PLAN.md's git history preserves the evolution across the project's several requirements prompts. Verbatim prompt text is not saved in the repo, and a separate PROMPT.md/requirements doc was deliberately declined — a second living document would compete with PLAN.md as the source of truth.
+- `README.md` (`E:\LlamaMCP\README.md`) together with code comments is the real documentation; PLAN.md is an intermediate, temporary working space until everything is in sync. Keep it in sync with actual behavior (it still describes the pre-async single-tool contract until T9 lands).
+- Requirements take shape in PLAN.md while work is in progress (Fixed requirements + open task Details sections), then get pruned away once README + code comments carry them — PLAN.md stays a lean tasks & details checklist, not an archive. Its git history preserves the evolution across the project's several requirements prompts; verbatim prompt text is not saved in the repo, and a separate PROMPT.md/requirements doc was deliberately declined.
 
 ## Fixed requirements — async 3-tool MCP contract (`start` / `result` / `cancel`)
 
@@ -93,6 +94,8 @@ ranged reads (`start_line`/`end_line`) for larger files.
   per README) and that `publish\appsettings.json` exists next to the exe.
 - `E2EProtocolTests.cs` `UnknownMethod_WithId_ReturnsMethodNotFound` has a latent null-deref pattern
   (`response["error"]!` on a response that may lack the key) — harmless today, worth a guard later.
+- If a formal design document (e.g. `DESIGN.md`) is ever wanted: it could be recreated from git commit
+  messages + previous `PLAN.md` versions — separate discussion, not now.
 
 ## History (completed work — pruned 2026-12-15)
 
