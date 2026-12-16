@@ -12,7 +12,6 @@
 2. New work: add its Tasks line + Details spec, then commit and push `PLAN.md` before any code change.
 3. One item at a time (resume an existing `[-]` first; else mark the next one `[-]` before editing). Follow its spec strictly; if the spec is wrong/incomplete, update that Details section (commit the doc change) instead of improvising.
 4. On `dotnet build` + `dotnet test` passing: mark `[x]`, stage changed files by path (never `git add .`), commit with a brief imperative message, push via git MCP tools — the `[x]` update goes in that same commit. Never commit failing code; the item stays `[-]`.
-5. Use git MCP tools for all git operations — never shell out to `git`.
 
 ## Cleanup (keep PLAN.md small and readable)
 - PLAN.md is a working queue, not an archive — the durable record is git history + code. Target ≤ ~150 lines.
