@@ -10,7 +10,7 @@ Status: **IN PROGRESS — async 3-tool MCP contract (`start`/`result`/`cancel`)*
   (`E:\LlamaMCP\LlamaMCP\`, `E:\LlamaMCP\LlamaMCP.Tests\`) — older checklist paths naming a flat
   root are stale.
 - Shell is **Windows PowerShell 5.1 (Desktop edition)**, not PowerShell 7: chain commands with `;`
-  (`&&`/`||` throw `ParserError`). `$LASTEXITCODE` is only set by native exes (`git`/`dotnet`), not
+  (`&&`/`||` throw `ParserError`). `$LASTEXITCODE` is only set by native exes (`dotnet`), not
   cmdlets; the harness exit-code field is unreliable. Only the final terminal screen of a batch is visible.
 - Test stack: xUnit 2.9.3 + Microsoft.NET.Test.Sdk 17.14.1 (test-only). The app project keeps **zero
   third-party runtime NuGet dependencies** (BCL only). Tests are split by `[Trait("Category", ...)]`:
@@ -22,10 +22,6 @@ Status: **IN PROGRESS — async 3-tool MCP contract (`start`/`result`/`cancel`)*
   secrets); recreate from the README sample on a fresh clone. `ProjectReference` does **not** flow
   content files across projects — the test csproj links it explicitly (`Condition="Exists(...)"`).
 - `README.md` (`E:\LlamaMCP\README.md`) is the spec source of truth for config behavior; keep in sync.
-- **Git pager blocks the command harness**: paged subcommands (`git log`, `git diff`, `git show`, …)
-  invoke `less` when output exceeds the terminal window (short output may slip through unpaged — do
-  not rely on that). Always pass `--no-pager` or `-c core.pager=cat` for paged subcommands.
-  `git status`/`add`/`commit` are fine bare.
 - The original prompt/spec text is not saved in the repo — consider adding it (e.g. `PROMPT.md`).
 
 ## Fixed requirements — async 3-tool MCP contract (`start` / `result` / `cancel`)
@@ -78,8 +74,8 @@ Do NOT collapse into a single tool with an `action` param.
 
 Resolved non-issues (don't re-investigate): no `TryGetBoolean`/`TryGetInt` helpers exist anywhere in
 the repo (an earlier note claiming McpServer.cs:426-427 used them was wrong — those lines are the
-poller await). Tooling quirk: unbounded `read_files` truncates this 747-line file at ~490 lines for
-display; ranged reads (`start_line`/`end_line`) return true content — use ranges for big files.
+poller await). Tooling: unbounded `read_files` is capped (~2000 lines / ~47k chars per read); use
+ranged reads (`start_line`/`end_line`) for larger files.
 
 ## Open follow-ups (not blocking)
 - Confirm `E:\LlamaMCP\publish\` reflects the final build
