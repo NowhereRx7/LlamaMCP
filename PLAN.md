@@ -46,7 +46,7 @@ Do NOT collapse into a single tool with an `action` param.
 
 - [x] **[T7] `cancel()` tool** -> Ref: ### [T7]
 - [x] **[T8] Tests for the new tools and config** -> Ref: ### [T8]
-- [ ] **[T9] `README.md`: document the 3-tool flow** -> Ref: ### [T9]
+- [-] **[T9] `README.md`: document the 3-tool flow** -> Ref: ### [T9]
 - [ ] **[T10] Build, test, and commit validation** -> Ref: ### [T10]
 
 ## Details
