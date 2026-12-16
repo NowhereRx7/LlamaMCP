@@ -32,7 +32,7 @@ Status: **IN PROGRESS — async 3-tool MCP contract (`start`/`result`/`cancel`)*
   file is absent — and is **untracked/gitignored** here because it may hold local-network secrets;
   recreate from the README sample only when a non-default backend is needed. `ProjectReference` does **not** flow
   content files across projects — the test csproj links it explicitly (`Condition="Exists(...)"`).
-- `README.md` (`E:\LlamaMCP\README.md`) together with code comments is the real documentation; PLAN.md is an intermediate, temporary working space until everything is in sync. Keep it in sync with actual behavior (it still describes the pre-async single-tool contract until T9 lands).
+- `README.md` (`E:\LlamaMCP\README.md`) together with code comments is the real documentation; PLAN.md is an intermediate, temporary working space until everything is in sync. Keep it in sync with actual behavior (synced to the async 3-tool contract as of T9).
 - Requirements take shape in PLAN.md while work is in progress (Fixed requirements + open task Details sections), then get pruned away once README + code comments carry them — PLAN.md stays a lean tasks & details checklist, not an archive. Its git history preserves the evolution across the project's several requirements prompts; verbatim prompt text is not saved in the repo, and a separate PROMPT.md/requirements doc was deliberately declined.
 
 ## Fixed requirements — async 3-tool MCP contract (`start` / `result` / `cancel`)
@@ -46,7 +46,7 @@ Do NOT collapse into a single tool with an `action` param.
 
 - [x] **[T7] `cancel()` tool** -> Ref: ### [T7]
 - [x] **[T8] Tests for the new tools and config** -> Ref: ### [T8]
-- [-] **[T9] `README.md`: document the 3-tool flow** -> Ref: ### [T9]
+- [x] **[T9] `README.md`: document the 3-tool flow** -> Ref: ### [T9]
 - [ ] **[T10] Build, test, and commit validation** -> Ref: ### [T10]
 
 ## Details
@@ -73,9 +73,9 @@ Do NOT collapse into a single tool with an `action` param.
       Live run deferred to T10 (user decision).
 
 ### [T9] `README.md`: document the 3-tool flow
-- [ ] Document the 3-tool flow (`start`/`result`/`cancel`).
-- [ ] Document `ToolDescription`/`WaitTimeoutSeconds` config settings.
-- [ ] Update the client config sample's `alwaysAllow` from `["consult_deep_reasoner"]` to the new tool names.
+- [x] Document the 3-tool flow (`start`/`result`/`cancel`).
+- [x] Document `ToolDescription`/`WaitTimeoutSeconds` config settings.
+- [x] Update the client config sample's `alwaysAllow` from `["consult_deep_reasoner"]` to the new tool names.
 
 ### [T10] Build, test, and commit validation
 - [ ] `dotnet build` + `dotnet test --filter "Category!=Live"` clean.

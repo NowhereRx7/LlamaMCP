@@ -2,13 +2,13 @@
 
 A lightweight, zero-dependency .NET 10 (`net10.0`) **stdio Model Context Protocol (MCP)** bridge.
 
-LlamaMCP lets a fast primary coding agent (such as Cline on a workstation) keep all local file and terminal operations quick, while delegating heavy work — complex architectural analysis, root-cause debugging, and code reviews — to a remote `llama-server` instance via a single MCP tool: `consult_deep_reasoner`.
+LlamaMCP lets a fast primary coding agent (such as Cline on a workstation) keep all local file and terminal operations quick, while delegating heavy work — complex architectural analysis, root-cause debugging, and code reviews — to a remote `llama-server` instance via an **async three-tool MCP contract**: `start`, `result`, and `cancel`.
 
 It uses **no third-party NuGet packages** — just the BCL (`System.Text.Json`, `HttpClient`, `SocketsHttpHandler`).
 
 ## How it works
 
-1. **Health pre-check** — every `tools/call` first issues `GET {BaseUrl}/health` with a 3-second timeout.
+1. **Health pre-check** — every `start` call first issues `GET {BaseUrl}/health` with a 3-second timeout.
    - Unreachable or non-success status → returns `isError: true` immediately with: *"llama-server deep reasoner is currently offline. Proceed locally without waiting for it."*
    - HTTP `503` (model still loading) → returns `isError: true` with: *"llama-server is currently loading the model into RAM. Try again shortly or proceed locally."*
 2. **Progress polling** — immediately before the completion POST, a T0 `GET {BaseUrl}/slots` snapshot is taken, then `/slots` is polled every 3 seconds in the background while the completion runs. The tracker identifies which slot is serving this request (single-slot fast path; multi-slot: T0 baseline diffing + `id_task` latching with a prompt-distance tiebreak) and logs `prefill: X/Y` and `generated: N tokens (mm:ss[, R.R tok/s])` lines to `status.log`. MCP `notifications/progress` are emitted when the client supplies a `_meta.progressToken` (acts as a timeout keepalive for long generations); their `message` carries the same generated-progress line.
@@ -17,6 +17,7 @@ It uses **no third-party NuGet packages** — just the BCL (`System.Text.Json`, 
 ## Key features
 
 - **Zero external dependencies** — single-file `net10.0` exe, trivial to deploy.
+- **Async job model** — `start` returns immediately with a `job_id` while the generation runs in the background; poll or block via `result`, abort via `cancel`. Only one generation is in flight at a time.
 - **Graceful degradation** — offline/503 health gate means the local agent is never blocked waiting on a dead remote.
 - **Progress visibility** — `status.log` + MCP progress notifications during long generations, including elapsed time (`mm:ss`) and live generation speed (`R.R tok/s`), correct under multi-slot `--parallel` backends.
 - **SSE streaming** — token-by-token assembly of the remote reply.
@@ -89,7 +90,7 @@ Add to your Cline MCP settings (`cline_mcp_settings.json`):
       "args": [],
       "timeout": 900,
       "disabled": false,
-      "alwaysAllow": ["consult_deep_reasoner"]
+      "alwaysAllow": ["start", "result", "cancel"]
     }
   }
 }
@@ -99,18 +100,47 @@ With a custom config file, set `"args": ["--config", "D:\\custom\\config.json"]`
 
 `timeout: 900` (seconds) accommodates long deep-reasoning generations; progress notifications keep the client alive meanwhile.
 
-## Tool: `consult_deep_reasoner`
+## Tools
 
-Delegates a complex architectural question, root-cause analysis, or code review to the remote model.
+`tools/list` exposes exactly three tools that form one async flow: **`start`** kicks off a background generation, **`result`** checks on it (or blocks until it settles), and **`cancel`** aborts the in-flight generation.
+
+### Flow
+
+1. Call `start` with your prompt. It returns immediately with `{"status": "started", "job_id": "...", "next_action": "..."}` while the generation runs as a background job.
+2. Call `result` with that `job_id`:
+   - `wait: false` (default) returns an instant snapshot of the current state.
+   - `wait: true` blocks until the job completes, is cancelled, or `WaitTimeoutSeconds` elapses.
+3. Call `cancel` (no arguments) to abort the in-flight generation; any waiting `result(wait=true)` unblocks immediately.
+
+Only **one generation may be in flight at a time**; a second `start` while one is running is rejected with an `isError` busy message naming the in-flight `job_id`. Finished jobs stay lookup-able for the server's lifetime, so `result` can be re-checked after completion.
+
+### `start`
+
+Kicks off a background generation and returns immediately with the job id. Its description in `tools/list` is configurable via the `ToolDescription` setting.
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `question` | string | **yes** | — | The specific problem or design question to solve. |
+| `prompt` | string | **yes** | — | The prompt to delegate to the remote reasoning model. |
 | `context` | string | no | `""` | Relevant code, logs, diffs, or constraints. Sent as the system message. |
 | `enable_thinking` | boolean | no | `false` | When `true`, sends `chat_template_kwargs: { enable_thinking: true }` to enable the model's reasoning mode. |
 | `max_tokens` | integer | no | `2048` | Maximum completion tokens. |
 
 > **Important:** the remote server has **no filesystem access**. Always pass full relevant file snippets, diffs, and constraints explicitly in `context` — the remote model cannot read your workspace.
+
+### `result`
+
+Reports on a job started with `start`. Every payload is JSON text carrying `status` (`running` / `completed` / `failed` / `cancelled` / `timeout`), `job_id`, and a `telemetry` line (`generated: N tokens (mm:ss[, R.R tok/s])`). Completed jobs add `output`; failed jobs add `error`; a timed-out wait adds `next_action` and sets `isError: true` (the job keeps running — call again).
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `job_id` | string | **yes** | — | The job id returned by `start`. |
+| `wait` | boolean | no | `false` | When `true`, block until the job completes, is cancelled, or `WaitTimeoutSeconds` elapses. |
+
+### `cancel`
+
+Takes **no arguments**. Cancels the in-flight generation through its cancellation token and returns `{"status": "cancelled", "job_id": "..."}`; a waiting `result(wait=true)` unblocks immediately. With no generation in flight, responds with an `isError` message (*"No generation is currently in flight to cancel."*).
+
+> **Backward compatibility:** the legacy single-tool name `consult_deep_reasoner` (parameter `question` in place of `prompt`) is still dispatched synchronously, but it is no longer advertised by `tools/list`.
 
 ## Protocol details
 
