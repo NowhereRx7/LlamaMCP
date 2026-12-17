@@ -20,8 +20,6 @@ Status: **IN PROGRESS — async 3-tool MCP contract (`start`/`result`/`cancel`)*
 - Shell is **Windows PowerShell 5.1 (Desktop edition)**, not PowerShell 7: chain commands with `;`
   (`&&`/`||` throw `ParserError`). `$LASTEXITCODE` is only set by native exes (`dotnet`), not
   cmdlets; the harness exit-code field is unreliable. Only the final terminal screen of a batch is visible.
-- Unbounded `read_files` is capped (~2000 lines / ~47k chars per read); use ranged reads
-  (`start_line`/`end_line`) for larger files.
 - Test stack: xUnit 2.9.3 + Microsoft.NET.Test.Sdk 17.14.1 (test-only). The app project keeps **zero
   third-party runtime NuGet dependencies** (BCL only). Tests are split by `[Trait("Category", ...)]`:
   `Unit` (offline/deterministic) vs `Live` (needs reachable llama-server; see `LiveServerTests.cs`).
