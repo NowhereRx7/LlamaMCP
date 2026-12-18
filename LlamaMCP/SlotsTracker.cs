@@ -9,8 +9,9 @@ namespace LlamaMCP;
 /// </summary>
 /// <param name="SlotId">The /slots entry's <c>id</c>.</param>
 /// <param name="TaskId">The entry's <c>id_task</c>, when reported.</param>
-/// <param name="Processed">Prompt tokens processed so far (<c>n_prompt_tokens_processed</c>), when reported.</param>
+/// <param name="Processed">Newly evaluated prompt tokens so far (<c>n_prompt_tokens_processed</c>), when reported. Counts only the uncached tail, so it under-reports prefill progress on KV-cache-reuse runs.</param>
 /// <param name="Total">Total prompt tokens (<c>n_prompt_tokens</c>), when reported.</param>
+/// <param name="Cached">Cached (prefix) tokens reused via the KV cache: <c>n_prompt_tokens_cache</c> (next_token[0] first, then the root slot), else derived from the initial <c>n_past</c>. Zero when the backend reports no cache reuse.</param>
 /// <param name="Decoded">Generated tokens so far (<c>next_token[0].n_decoded</c>, falling back to top-level <c>n_decoded</c>, else 0).</param>
 /// <param name="TokensPerSecond">Generation speed over the inter-observation interval; null when it can't be computed (first sample, or zero/negative token delta).</param>
 internal readonly record struct SlotTelemetry(
@@ -18,6 +19,7 @@ internal readonly record struct SlotTelemetry(
     int? TaskId,
     int? Processed,
     int? Total,
+    int Cached,
     int Decoded,
     double? TokensPerSecond);
 
@@ -50,6 +52,13 @@ internal sealed class SlotsTracker
 
     /// <summary>T0 baseline per slot id: (is_processing, id_task). Empty when the T0 fetch failed.</summary>
     private readonly Dictionary<int, (bool Processing, int TaskId)> _baseline = new();
+
+    /// <summary>
+    /// First-seen <c>n_past</c> per <c>id_task</c>, used to derive the cached-token
+    /// count when the backend omits <c>n_prompt_tokens_cache</c>. Populated on the
+    /// first observation of each task; guarded by the same <c>_baseline</c> lock.
+    /// </summary>
+    private readonly Dictionary<int, int> _initialNPastByTask = new();
 
     private bool _latched;
     private bool _latchByTaskId;
@@ -169,6 +178,7 @@ internal sealed class SlotsTracker
 
         var decoded = ExtractDecodedCount(tracked);
         double? rate;
+        int cached;
         lock (_baseline)
         {
             _decodedCount = decoded;
@@ -176,6 +186,11 @@ internal sealed class SlotsTracker
             _hasProcessed = tracked.ContainsKey("n_prompt_tokens_processed");
             _total = TryGetInt(tracked["n_prompt_tokens"], out var totalValue) ? totalValue : 0;
             _hasTotal = tracked.ContainsKey("n_prompt_tokens");
+
+            // Cached (prefix) tokens reused via the KV cache. The explicit
+            // n_prompt_tokens_cache field wins; otherwise derive it from the
+            // initial n_past seen for this id_task (see ResolveCachedTokens).
+            cached = ResolveCachedTokens(tracked, _processed);
 
             if (_hasLastSample)
             {
@@ -199,6 +214,7 @@ internal sealed class SlotsTracker
             TaskId: TryGetInt(tracked["id_task"], out var taskId) ? taskId : null,
             Processed: TryGetInt(tracked["n_prompt_tokens_processed"], out var processed) ? processed : null,
             Total: TryGetInt(tracked["n_prompt_tokens"], out var total) ? total : null,
+            Cached: cached,
             Decoded: decoded,
             TokensPerSecond: rate);
     }
@@ -345,6 +361,59 @@ internal sealed class SlotsTracker
         }
 
         return TryGetInt(slot["n_decoded"], out var top) ? top : 0;
+    }
+
+    /// <summary>
+    /// Extracts <c>n_prompt_tokens_cache</c> for a slot: <c>next_token[0]</c> first,
+    /// then the root slot object (mirroring <see cref="ExtractDecodedCount"/>).
+    /// Returns false when neither location reports a numeric value, so the caller can
+    /// fall back to the initial <c>n_past</c>.
+    /// </summary>
+    private static bool TryGetCachedCount(JsonObject slot, out int cached)
+    {
+        if (slot["next_token"] is JsonArray nextTokens
+            && nextTokens.Count > 0
+            && nextTokens[0] is JsonObject first
+            && TryGetInt(first["n_prompt_tokens_cache"], out var nested))
+        {
+            cached = nested;
+            return true;
+        }
+
+        if (TryGetInt(slot["n_prompt_tokens_cache"], out var top))
+        {
+            cached = top;
+            return true;
+        }
+
+        cached = 0;
+        return false;
+    }
+
+    /// <summary>
+    /// Resolves the cached (prefix) token count for the tracked slot. Prefers the
+    /// explicit <c>n_prompt_tokens_cache</c> field (via <see cref="TryGetCachedCount"/>);
+    /// when it is absent/null, falls back to the initial <c>n_past</c> observed for this
+    /// task: cached = max(0, initialNPast - n_prompt_tokens_processed), with the initial
+    /// <c>n_past</c> latched the first time the <c>id_task</c> is seen. Must be called
+    /// while holding the <c>_baseline</c> lock (it mutates <c>_initialNPastByTask</c>).
+    /// </summary>
+    private int ResolveCachedTokens(JsonObject slot, int newProcessed)
+    {
+        if (TryGetCachedCount(slot, out var explicitCached))
+        {
+            return explicitCached;
+        }
+
+        var taskId = TryGetInt(slot["id_task"], out var id) ? id : -1;
+        if (TryGetInt(slot["n_past"], out var nPast) && !_initialNPastByTask.ContainsKey(taskId))
+        {
+            _initialNPastByTask[taskId] = nPast;
+        }
+
+        return _initialNPastByTask.TryGetValue(taskId, out var initialNPast)
+            ? Math.Max(0, initialNPast - newProcessed)
+            : 0;
     }
 
     private static bool TryGetInt(JsonNode? node, out int value)

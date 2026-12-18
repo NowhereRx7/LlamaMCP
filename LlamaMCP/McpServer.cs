@@ -780,7 +780,15 @@ public sealed class McpServer : IDisposable
     {
         if (telemetry.Processed is { } processed && telemetry.Total is { } total)
         {
-            await _progress.LogAsync($"prefill: {processed}/{total}").ConfigureAwait(false);
+            // On KV-cache-reuse runs n_prompt_tokens_processed counts only the newly
+            // evaluated (uncached) tail, so raw processed/total appears to stall before
+            // decode. Add the cached prefix tokens to reach the true prefill total,
+            // clamped to the full prompt size, and surface the cached count when present.
+            var effective = Math.Min(total, telemetry.Cached + processed);
+            var prefill = telemetry.Cached > 0
+                ? $"prefill: {effective}/{total} (cached: {telemetry.Cached})"
+                : $"prefill: {effective}/{total}";
+            await _progress.LogAsync(prefill).ConfigureAwait(false);
         }
 
         await _progress.LogAsync(FormatGeneratedLine(telemetry.Decoded, stopwatch.Elapsed.TotalSeconds, telemetry.TokensPerSecond)).ConfigureAwait(false);

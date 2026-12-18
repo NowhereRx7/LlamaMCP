@@ -256,4 +256,92 @@ public sealed class SlotsTrackerTests
 
         Assert.Equal(42, SlotsTracker.ExtractDecodedCount(slot));
     }
+
+    // ---------- cached (KV-cache reuse) token accounting ----------
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public void CachedTokens_PrefersNestedNextTokenCache_OverRootSlot()
+    {
+        // next_token[0].n_prompt_tokens_cache (30) wins over the root slot value (10).
+        var slot = new JsonObject
+        {
+            ["id"] = 0,
+            ["is_processing"] = true,
+            ["id_task"] = 5,
+            ["n_prompt_tokens"] = 100,
+            ["n_prompt_tokens_processed"] = 40,
+            ["n_prompt_tokens_cache"] = 10,
+            ["next_token"] = new JsonArray(new JsonObject
+            {
+                ["n_decoded"] = 0,
+                ["n_prompt_tokens_cache"] = 30
+            })
+        };
+
+        var body = SlotBody(slot);
+        var tracker = new SlotsTracker(estimatedPromptTokens: 100, body);
+        var telemetry = tracker.Observe(body, elapsedSeconds: 0.0);
+
+        Assert.NotNull(telemetry);
+        Assert.Equal(30, telemetry!.Value.Cached);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public void CachedTokens_FallsBackToRootSlotCacheField()
+    {
+        // No nested cache field: the root slot n_prompt_tokens_cache is used.
+        var slot = new JsonObject
+        {
+            ["id"] = 0,
+            ["is_processing"] = true,
+            ["id_task"] = 5,
+            ["n_prompt_tokens"] = 100,
+            ["n_prompt_tokens_processed"] = 40,
+            ["n_prompt_tokens_cache"] = 15,
+            ["next_token"] = new JsonArray(new JsonObject { ["n_decoded"] = 0 })
+        };
+
+        var body = SlotBody(slot);
+        var tracker = new SlotsTracker(estimatedPromptTokens: 100, body);
+        var telemetry = tracker.Observe(body, elapsedSeconds: 0.0);
+
+        Assert.Equal(15, telemetry!.Value.Cached);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public void CachedTokens_FallsBackToInitialNPast_WhenCacheFieldAbsent()
+    {
+        // No n_prompt_tokens_cache: cached is derived from the first-seen n_past,
+        // i.e. max(0, initialNPast - n_prompt_tokens_processed) = 100 - 20 = 80.
+        var slot = new JsonObject
+        {
+            ["id"] = 0,
+            ["is_processing"] = true,
+            ["id_task"] = 5,
+            ["n_prompt_tokens"] = 100,
+            ["n_prompt_tokens_processed"] = 20,
+            ["n_past"] = 100,
+            ["next_token"] = new JsonArray(new JsonObject { ["n_decoded"] = 0 })
+        };
+
+        var body = SlotBody(slot);
+        var tracker = new SlotsTracker(estimatedPromptTokens: 100, body);
+        var telemetry = tracker.Observe(body, elapsedSeconds: 0.0);
+
+        Assert.Equal(80, telemetry!.Value.Cached);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public void CachedTokens_ZeroWhenBackendReportsNoCacheReuse()
+    {
+        // No cache field and no n_past: cached stays 0 (unchanged legacy behavior).
+        var tracker = new SlotsTracker(estimatedPromptTokens: 100, SlotBody(Slot(0, true, 5, promptTokens: 100, processed: 40)));
+        var telemetry = tracker.Observe(SlotBody(Slot(0, true, 5, promptTokens: 100, processed: 40)), elapsedSeconds: 0.0);
+
+        Assert.Equal(0, telemetry!.Value.Cached);
+    }
 }

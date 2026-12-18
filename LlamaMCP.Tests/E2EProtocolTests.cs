@@ -351,6 +351,34 @@ public sealed class E2EProtocolTests
 
     [Fact]
     [Trait("Category", "Unit")]
+    public async Task ToolsCall_KvCacheReuseBackend_ReportsCachedTokensInPrefillLine()
+    {
+        // The backend reports 60 cached prefix tokens; n_prompt_tokens_processed (40)
+        // counts only the uncached tail, so the prefill line must fold in the cached
+        // count: effective = min(total, cached + processed) = min(100, 60 + 40) = 100.
+        var progress = new InMemoryProgressLogger();
+        var slot = new JsonObject
+        {
+            ["id"] = 0,
+            ["is_processing"] = false,
+            ["id_task"] = -1,
+            ["n_prompt_tokens"] = 100,
+            ["n_prompt_tokens_processed"] = 40,
+            ["n_prompt_tokens_cache"] = 60,
+            ["next_token"] = new JsonArray(new JsonObject { ["n_decoded"] = 0 })
+        };
+        var stub = StreamingStub(SlotsJson(slot));
+
+        using var server = NewServer(stub, progress, out var stdout);
+        server.SlotsPollInterval = TimeSpan.FromMilliseconds(25);
+
+        await server.HandleLineAsync(TestSupport.MakeToolsCall(1, new JsonObject { ["question"] = "why?" }));
+
+        Assert.Contains(progress.Entries, l => l == "prefill: 100/100 (cached: 60)");
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
     public async Task ToolsCall_ProgressNotifications_EchoGeneratedMessage()
     {
         // No backend activity: the SSE usage count is the only token source, so the
