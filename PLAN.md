@@ -6,7 +6,7 @@ Status: **7 open tasks (T11–T17):** `DESIGN.md` seed, async-runtime audit + le
 
 ## How to maintain this file — never prune this section
 
-- Layout: `## Tasks` — one line per task: `- [ ] **[T#] title** -> Ref: ### [T#]`; `## Details` — matching `### [T#] title` spec sections, each a list of `- [ ]` sub-task checkboxes (unmarked prose lines carry requirement/context). IDs sequential; titles match across both. Tasks name end-to-end capabilities (observable behavior), not layers — a task owns its config + enforcement + tests; sub-tasks are the individual implementation items. Specs reference symbol names, not line numbers — line refs rot as code changes.
+- Layout: `## Tasks` — one line per task: `- [ ] **[T#] title**`; `## Details` — matching `### [T#] title` spec sections, each a list of `- [ ]` sub-task checkboxes (unmarked prose lines carry requirement/context). Every task ALWAYS has a Details section; the ID is the sole link between a Tasks line and its spec (no `###`/anchor syntax on Tasks lines — titles can be renamed, IDs are stable). IDs sequential; titles match across both. Tasks name end-to-end capabilities (observable behavior), not layers — a task owns its config + enforcement + tests; sub-tasks are the individual implementation items. Specs reference symbol names, not line numbers — line refs rot as code changes.
 - Markers: `[ ]` todo -> `[-]` in progress -> `[x]` done, on both Tasks lines and sub-tasks; at most one `[-]` at a time. More bite-size sub-tasks = less context overflow. A task is done only when all its sub-tasks are `[x]` and build+test pass.
 - Workflow: read this file at the start of every task (not casual chat). New work: add its Tasks line + Details spec, then commit and push `PLAN.md` before any code change. One item at a time (resume an existing `[-]` first; else mark the next one `[-]` before editing). Follow its spec strictly; if the spec is wrong/incomplete, update that Details section (commit the doc change) instead of improvising.
 - Commits: on `dotnet build` + `dotnet test` passing, mark `[x]` in the same commit that stages the changed files; never commit failing code (the item stays `[-]`). Edit `PLAN.md` with the editor tool (never shell); stage changed files by explicit path (never `git add .`); brief imperative message; push via git MCP tools. Single-run meta tasks need no item — the commit message is the record.
@@ -26,13 +26,13 @@ Status: **7 open tasks (T11–T17):** `DESIGN.md` seed, async-runtime audit + le
 
 ## Tasks
 
-- [ ] **[T11] `DESIGN.md` seed** -> Ref: ### [T11]
-- [ ] **[T12] Async-feedback audit + legacy tool path** -> Ref: ### [T12]
-- [ ] **[T13] Multiple concurrent jobs (`MaxJobs`)** -> Ref: ### [T13]
-- [ ] **[T14] Self-contained `GenerationJob` + `LlamaClient`** -> Ref: ### [T14]
-- [ ] **[T15] Job registry: cancel semantics, concurrent dispatch, retention** -> Ref: ### [T15]
-- [ ] **[T16] `McpServer.cs` decomposition** -> Ref: ### [T16]
-- [ ] **[T17] README sync + final validation** -> Ref: ### [T17]
+- [ ] **[T11] `DESIGN.md` seed**
+- [ ] **[T12] Async-feedback audit + legacy tool path**
+- [ ] **[T13] Multiple concurrent jobs (`MaxJobs`)**
+- [ ] **[T14] Self-contained `GenerationJob` + `LlamaClient`**
+- [ ] **[T15] Job registry: cancel semantics, concurrent dispatch, retention**
+- [ ] **[T16] `McpServer.cs` decomposition**
+- [ ] **[T17] README sync + final validation**
 
 ## Details
 
