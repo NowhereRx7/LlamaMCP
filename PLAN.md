@@ -83,6 +83,7 @@ Requirement: one job owns ALL of its llama-server communications, monitoring, st
 
 - Re-publish so `E:\LlamaMCP\publish\` matches HEAD (`dotnet publish E:\LlamaMCP\LlamaMCP\LlamaMCP.csproj -c Release -o E:\LlamaMCP\publish --no-self-contained`, per README). Current output is from 12/13 and its `appsettings.json` still lacks `ToolDescription`/`WaitTimeoutSeconds`.
 - `E2EProtocolTests.cs` `UnknownMethod_WithId_ReturnsMethodNotFound` indexes `response["error"]!` on a response that may lack the key — harmless today, worth a guard later.
+- Revisit process rules as a chained task flow (user idea, 12/18): pick task → code (sub-tasks) → build → test → document → commit(+push) as one ordered lifecycle, with explicit re-read checkpoints (task start, post-compaction/long gap, before marking `[x]`). Current bullets are concern-organized, not ordered; consider one "Task flow" bullet subsuming the sequence + checkpoints and referencing Markers/Workflow/Commits/Documentation for detail, keeping structural rules (Layout, Cleanup) separate. Also: embed the "re-read PLAN.md after compaction" rule in the file itself (currently only in session instructions, so it doesn't persist across sessions).
 
 ## History
 
