@@ -1,6 +1,6 @@
 # PLAN — LlamaMCP
 
-Status: **6 open tasks (T11–T16):** async-runtime audit + legacy-path cleanup, multiple concurrent jobs (`MaxJobs` end-to-end), self-contained jobs + job registry, `McpServer.cs` decomposition, `DESIGN.md`. Last green: build + offline 76/76 (Live not re-run).
+Status: **7 open tasks (T11–T17):** `DESIGN.md` seed, async-runtime audit + legacy-path cleanup, multiple concurrent jobs (`MaxJobs` end-to-end), self-contained jobs + job registry, `McpServer.cs` decomposition, README sync + final validation. Last green: build + offline 76/76 (Live not re-run).
 - Offline (default, no backend needed): `dotnet test E:\LlamaMCP\LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category!=Live"`
 - Live (needs reachable llama-server): `dotnet test E:\LlamaMCP\LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category=Live"` — takes ~3.5 min; the backend is slow to answer, **not hung** when it looks idle.
 
@@ -10,7 +10,8 @@ Status: **6 open tasks (T11–T16):** async-runtime audit + legacy-path cleanup,
 - Markers: `[ ]` todo -> `[-]` in progress -> `[x]` done, on both Tasks lines and sub-tasks; at most one `[-]` at a time. More bite-size sub-tasks = less context overflow. A task is done only when all its sub-tasks are `[x]` and build+test pass.
 - Workflow: read this file at the start of every task (not casual chat). New work: add its Tasks line + Details spec, then commit and push `PLAN.md` before any code change. One item at a time (resume an existing `[-]` first; else mark the next one `[-]` before editing). Follow its spec strictly; if the spec is wrong/incomplete, update that Details section (commit the doc change) instead of improvising.
 - Commits: on `dotnet build` + `dotnet test` passing, mark `[x]` in the same commit that stages the changed files; never commit failing code (the item stays `[-]`). Edit `PLAN.md` with the editor tool (never shell); stage changed files by explicit path (never `git add .`); brief imperative message; push via git MCP tools. Single-run meta tasks need no item — the commit message is the record.
-- Cleanup: working queue, not archive — keep ≤ ~150 lines. PLAN.md is an intermediate, temporary working space; the real documentation is code comments + README.md. When a group of related tasks is complete (all `[x]`, green): delete their Tasks lines and Details sections, replacing them with a one-line `## History` entry (what was built + key files/symbols), in the same commit as the group's final `[x]`. Prune the Fixed requirements section once its contract is fully carried by README + code comments. Never prune: this section, the Status/test-commands preamble, Environment & conventions, open task specs, open follow-ups. The durable record is git history + code comments + README.
+- Documentation: each task updates `README.md` (user-facing: behavior, config, tool contract) and `DESIGN.md` (design considerations, decisions, rationale) as appropriate — record decisions in the relevant section when the task makes them, not in a final batch pass. `DESIGN.md` is seeded as T11; T17 is a consistency-verification pass, not a writing pass.
+- Cleanup: working queue, not archive — keep ≤ ~150 lines. PLAN.md is an intermediate, temporary working space; the real documentation is code comments + README.md + DESIGN.md. When a group of related tasks is complete (all `[x]`, green): delete their Tasks lines and Details sections, replacing them with a one-line `## History` entry (what was built + key files/symbols), in the same commit as the group's final `[x]`. Prune the Fixed requirements section once its contract is fully carried by README + code comments. Never prune: this section, the Status/test-commands preamble, Environment & conventions, open task specs, open follow-ups. The durable record is git history + code comments + README.
 
 ## Environment & conventions
 
@@ -21,56 +22,62 @@ Status: **6 open tasks (T11–T16):** async-runtime audit + legacy-path cleanup,
 - **Always ask before running Live tests** (`ask_question` tool) — they are slow and hit the shared backend; offline tests may run without asking.
 - `LlamaMCP/appsettings.json` is **optional** (built-in generic defaults when absent) and **untracked/gitignored** here because it may hold local-network secrets; recreate it from the README sample only for a non-default backend. `ProjectReference` does **not** flow content files, so the test csproj links it explicitly (`Condition="Exists(...)"`).
 - Config parsing is plain `System.Text.Json`: `JsonSerializer.Deserialize<ConfigFile>` in `ServerConfig.ReadFile` (case-insensitive; nullable DTO props + `Pick`/constructor clamping supply defaults).
-- `README.md` + code comments are the real documentation — keep them in sync with actual behavior. Verbatim requirement prompts are not stored in the repo (no `PROMPT.md` was created).
+- `README.md` + `DESIGN.md` + code comments are the real documentation — keep them in sync with actual behavior. Verbatim requirement prompts are not stored in the repo (no `PROMPT.md` was created).
 
 ## Tasks
 
-- [ ] **[T11] Async-feedback audit + legacy tool path** -> Ref: ### [T11]
-- [ ] **[T12] Multiple concurrent jobs (`MaxJobs`)** -> Ref: ### [T12]
-- [ ] **[T13] Self-contained `GenerationJob` + `LlamaClient`** -> Ref: ### [T13]
-- [ ] **[T14] Job registry: cancel semantics, concurrent dispatch, retention** -> Ref: ### [T14]
-- [ ] **[T15] `McpServer.cs` decomposition** -> Ref: ### [T15]
-- [ ] **[T16] `DESIGN.md` + README sync + final validation** -> Ref: ### [T16]
+- [ ] **[T11] `DESIGN.md` seed** -> Ref: ### [T11]
+- [ ] **[T12] Async-feedback audit + legacy tool path** -> Ref: ### [T12]
+- [ ] **[T13] Multiple concurrent jobs (`MaxJobs`)** -> Ref: ### [T13]
+- [ ] **[T14] Self-contained `GenerationJob` + `LlamaClient`** -> Ref: ### [T14]
+- [ ] **[T15] Job registry: cancel semantics, concurrent dispatch, retention** -> Ref: ### [T15]
+- [ ] **[T16] `McpServer.cs` decomposition** -> Ref: ### [T16]
+- [ ] **[T17] README sync + final validation** -> Ref: ### [T17]
 
 ## Details
 
-### [T11] Async-feedback audit + legacy tool path
-Requirement 3: jobs are async — each begins with `start` and ends with `result` or `cancel` — so continuous feedback may be unnecessary; verify the runtime was fully refactored for that job model. Sequenced first: removal decisions feed the registry (T14), extraction (T13), and `MaxJobs` (T12) work.
-- [ ] Audit each continuous-feedback path, decide remove vs keep (record decisions in DESIGN.md via T16): MCP `notifications/progress` (`EmitProgressAsync` + `_meta.progressToken` plumbing), per-chunk `status.log` lines in the SSE loop, /slots poller log lines.
-- [ ] Legacy sync `consult_deep_reasoner` path (`ToolName` const, branch in `ExecuteToolCallAsync`): remove, or keep as an alias routed through the registry? `TestSupport.MakeToolsCall` defaults to it — if removed, flip the default to `start`.
-- [ ] Check for leftover single-job assumptions: README's "Only one generation is in flight at a time"; `SlotsTracker` slot attribution when N concurrent jobs share a multi-slot backend (cross-attribution risk → DESIGN.md note). Concurrency-dependent items can only be fully verified once concurrent jobs exist (T14) — decide the baseline here, re-verify then.
+### [T11] `DESIGN.md` seed
+Requirement 5 (design documentation): design considerations that fit neither README (user/developer audience) nor PLAN.md (temporary). Created first so later tasks append decisions as they go — no backtracking reconstruction at the end.
+- [ ] Create `DESIGN.md` at the repo root: initial design considerations rebuilt from git commit messages + folded History entries (async 3-tool contract, multi-slot `/slots` telemetry, KV-cache-aware prefill, unit/Live split, per-job cancel via `WhenAny`, etc.).
+- [ ] Give it sections for the decisions T12–T16 will record: feedback-path audit + legacy tool removal (T12), admission/`MaxJobs` semantics (T13), job/HTTP layering (T14), cancel contract + retention (T15), `McpServer.cs` decomposition (T16); note telemetry attribution under concurrency (T12/T15). Each task fills its section when it decides.
+- [ ] Add a brief README pointer to `DESIGN.md` (per-task documentation rule; T17 verifies consistency).
 
-### [T12] Multiple concurrent jobs (`MaxJobs`)
+### [T12] Async-feedback audit + legacy tool path
+Requirement 3: jobs are async — each begins with `start` and ends with `result` or `cancel` — so continuous feedback may be unnecessary; verify the runtime was fully refactored for that job model. Sequenced before the implementation tasks: removal decisions feed the registry (T15), extraction (T14), and `MaxJobs` (T13) work.
+- [ ] Audit each continuous-feedback path, decide remove vs keep (record decisions in DESIGN.md): MCP `notifications/progress` (`EmitProgressAsync` + `_meta.progressToken` plumbing), per-chunk `status.log` lines in the SSE loop, /slots poller log lines.
+- [ ] Legacy sync `consult_deep_reasoner` path (`ToolName` const, branch in `ExecuteToolCallAsync`): remove, or keep as an alias routed through the registry? `TestSupport.MakeToolsCall` defaults to it — if removed, flip the default to `start`.
+- [ ] Check for leftover single-job assumptions: README's "Only one generation is in flight at a time"; `SlotsTracker` slot attribution when N concurrent jobs share a multi-slot backend (cross-attribution risk → DESIGN.md note). Concurrency-dependent items can only be fully verified once concurrent jobs exist (T15) — decide the baseline here, re-verify then.
+
+### [T13] Multiple concurrent jobs (`MaxJobs`)
 Requirement 2: configurable concurrent-job limit — end-to-end: config knob, enforcement, tests. Default 1 preserves today's behavior.
 - [ ] `ServerConfig`: add `public const int DefaultMaxJobs = 1`; ctor gains `int maxJobs = DefaultMaxJobs` clamped to ≥ 1 (same pattern as `WaitTimeoutSeconds`); expose `MaxJobs`.
 - [ ] `ConfigFile` DTO gains `int? MaxJobs` (JSON key `max_jobs`, case-insensitive matching already in place); `Load` wires `file.MaxJobs ?? DefaultMaxJobs`.
-- [ ] `McpServer` enforcement: replace the single-in-flight guard with count-based admission — reject `start` when existing non-terminal jobs ≥ `MaxJobs`; update `BusyMessageFormat` to mention the max. No "queued" status exists yet; count whatever is non-terminal. (T14 moves this check into `JobRegistry` on extraction.)
+- [ ] `McpServer` enforcement: replace the single-in-flight guard with count-based admission — reject `start` when existing non-terminal jobs ≥ `MaxJobs`; update `BusyMessageFormat` to mention the max. No "queued" status exists yet; count whatever is non-terminal. (T15 moves this check into `JobRegistry` on extraction.)
 - [ ] `ServerConfigTests`: absent → 1; explicit honored; 0/negative → clamped to 1.
 - [ ] E2E test: MaxJobs=2 accepts two concurrent starts, rejects the third.
-- [ ] README config table/sample documents `max_jobs` (final README pass in T16).
+- [ ] README config table/sample documents `max_jobs` (T17 verifies consistency).
 
-### [T13] Self-contained `GenerationJob` + `LlamaClient`
+### [T14] Self-contained `GenerationJob` + `LlamaClient`
 Requirement: one job owns ALL of its llama-server communications, monitoring, status, and result.
 - [ ] New file `LlamaClient.cs`: every HTTP interaction — health pre-check, /slots T0 snapshot + polling GET, /v1/chat/completions SSE streaming. Shared instance (HttpClient is thread-safe); per-request timeouts via CancellationToken as today.
 - [ ] New file `GenerationJob.cs`: one job = id, status ("running" → "completed"/"failed"/"cancelled"), output/error, per-job `CancelCts`, its `SlotsTracker` + T0, its /slots poll loop, its stopwatch/elapsed, its SSE completion call, and the result-snapshot payload logic (from `TakeResultSnapshot`).
 - [ ] Moves out of `McpServer.cs`: `JobState`, `RunGenerationJobAsync`, `CreateSlotsTrackerAsync`, `PollSlotsAsync`, `CompleteStreamingAsync`, `ExtractChunkContent`, `EmitProgressAsync`. `McpServer` keeps protocol dispatch + the stdout gate.
 - [ ] No behavior change at default config; existing offline tests stay green.
 
-### [T14] Job registry: cancel semantics, concurrent dispatch, retention
-- [ ] New file `JobRegistry.cs`: id→job map; move job lifecycle + T12's admission check into it so `McpServer` delegates (no behavior change).
+### [T15] Job registry: cancel semantics, concurrent dispatch, retention
+- [ ] New file `JobRegistry.cs`: id→job map; move job lifecycle + T13's admission check into it so `McpServer` delegates (no behavior change).
 - [ ] `cancel` gains an optional `job_id` argument (schema + `HandleCancelAsync`): present → cancel that job (unknown id → error, mirroring `result`); omitted → cancel ALL non-terminal jobs (user decision); `NoInFlightMessage` only when nothing is non-terminal. `result` unchanged (already per-id).
 - [ ] Concurrent dispatch: `Program.cs`'s sequential `HandleLineAsync` loop blocks everything during `result(wait=true)` — cancel/start can't be served while a client blocks. Dispatch each `tools/call` as its own task (stdout already gated by `_stdoutGate`). This is the "runtime not fully refactored for async" item.
-- [ ] Completed-job retention: `_jobs` grows unbounded; add simple pruning of terminal jobs (cap or TTL — record the choice in DESIGN.md via T16).
-- [ ] E2E tests: `cancel(job_id)` hits one job; `cancel()` cancels all; `wait=true` unblocks when cancel arrives via a concurrent request. (MaxJobs admission E2E lives in T12.)
+- [ ] Completed-job retention: `_jobs` grows unbounded; add simple pruning of terminal jobs (cap or TTL — record the choice in DESIGN.md).
+- [ ] E2E tests: `cancel(job_id)` hits one job; `cancel()` cancels all; `wait=true` unblocks when cancel arrives via a concurrent request. (MaxJobs admission E2E lives in T13.)
 
-### [T15] `McpServer.cs` decomposition
-- [ ] After T11–T14, `McpServer.cs` (~960 lines) still mixes protocol plumbing, tool schemas, and dispatch. Extract: JSON-RPC envelopes (`Response`/`ErrorResponse`/`CloneId`/`ToolResult`, `WriteAsync` gate) and tool inputSchema builders (`StartTool`/`ResultTool`/`CancelTool`) into new files (e.g., `JsonRpc.cs`, `ToolSchemas.cs`).
+### [T16] `McpServer.cs` decomposition
+- [ ] After T11–T15, `McpServer.cs` (~960 lines) still mixes protocol plumbing, tool schemas, and dispatch. Extract: JSON-RPC envelopes (`Response`/`ErrorResponse`/`CloneId`/`ToolResult`, `WriteAsync` gate) and tool inputSchema builders (`StartTool`/`ResultTool`/`CancelTool`) into new files (e.g., `JsonRpc.cs`, `ToolSchemas.cs`).
 - [ ] New classes go in new files per convention; `McpServer` keeps thin dispatch (method routing + tool name → handler).
 - [ ] No protocol/behavior change; offline suite green.
 
-### [T16] `DESIGN.md` + README sync + final validation
-- [ ] Create `DESIGN.md` (requirement 5): design considerations that fit neither README (user/developer audience) nor PLAN.md (temporary) — rebuilt from git commit messages + folded History entries + decisions recorded during T11–T15 (admission semantics, cancel contract, feedback-path decisions, job/HTTP layering, telemetry attribution under concurrency, retention/pruning).
-- [ ] README sync: `max_jobs` config, cancel's optional `job_id`, multi-job behavior replacing "Only one generation is in flight", any T14 feedback changes.
+### [T17] README sync + final validation
+- [ ] Documentation consistency pass: verify README covers `max_jobs`, cancel's optional `job_id`, multi-job behavior replacing "Only one generation is in flight", feedback-path changes; verify DESIGN.md sections are filled (each task updates both as it goes — fill any gaps).
 - [ ] Final validation: `dotnet build` + offline tests; ask before Live tests.
 
 ## Open follow-ups (not blocking)
