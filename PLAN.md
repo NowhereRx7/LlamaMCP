@@ -1,6 +1,6 @@
 # PLAN — LlamaMCP
 
-Status: **6 open tasks (T11–T16):** multi-job support — self-contained jobs, configurable `MaxJobs` (default 1), async-runtime audit, `McpServer.cs` decomposition, `DESIGN.md`. Last green: build + offline 76/76 (Live not re-run).
+Status: **6 open tasks (T11–T16):** async-runtime audit + legacy-path cleanup, multi-job support (`MaxJobs` config, self-contained jobs, job registry), `McpServer.cs` decomposition, `DESIGN.md`. Last green: build + offline 76/76 (Live not re-run).
 - Offline (default, no backend needed): `dotnet test E:\LlamaMCP\LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category!=Live"`
 - Live (needs reachable llama-server): `dotnet test E:\LlamaMCP\LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category=Live"` — takes ~3.5 min; the backend is slow to answer, **not hung** when it looks idle.
 
@@ -25,43 +25,43 @@ Status: **6 open tasks (T11–T16):** multi-job support — self-contained jobs,
 
 ## Tasks
 
-- [ ] **[T11] `MaxJobs` configuration** -> Ref: ### [T11]
-- [ ] **[T12] Self-contained `GenerationJob` + `LlamaClient`** -> Ref: ### [T12]
-- [ ] **[T13] Job registry: admission, cancel semantics, concurrent dispatch** -> Ref: ### [T13]
-- [ ] **[T14] Async-feedback audit + legacy tool path** -> Ref: ### [T14]
+- [ ] **[T11] Async-feedback audit + legacy tool path** -> Ref: ### [T11]
+- [ ] **[T12] `MaxJobs` configuration** -> Ref: ### [T12]
+- [ ] **[T13] Self-contained `GenerationJob` + `LlamaClient`** -> Ref: ### [T13]
+- [ ] **[T14] Job registry: admission, cancel semantics, concurrent dispatch** -> Ref: ### [T14]
 - [ ] **[T15] `McpServer.cs` decomposition** -> Ref: ### [T15]
 - [ ] **[T16] `DESIGN.md` + README sync + final validation** -> Ref: ### [T16]
 
 ## Details
 
-### [T11] `MaxJobs` configuration
+### [T11] Async-feedback audit + legacy tool path
+Requirement 3: tools are async now, so continuous feedback may be unnecessary; verify the runtime was fully refactored for that. Sequenced first: removal decisions feed the registry (T14), extraction (T13), and `MaxJobs` (T12) work.
+- [ ] Audit each continuous-feedback path, decide remove vs keep (record decisions in DESIGN.md via T16): MCP `notifications/progress` (`EmitProgressAsync` + `_meta.progressToken` plumbing), per-chunk `status.log` lines in the SSE loop, /slots poller log lines.
+- [ ] Legacy sync `consult_deep_reasoner` path (`ToolName` const, branch in `ExecuteToolCallAsync`): remove, or keep as an alias routed through the registry? `TestSupport.MakeToolsCall` defaults to it — if removed, flip the default to `start`.
+- [ ] Check for leftover single-job assumptions: README's "Only one generation is in flight at a time"; `SlotsTracker` slot attribution when N concurrent jobs share a multi-slot backend (cross-attribution risk → DESIGN.md note). Concurrency-dependent items can only be fully verified once concurrent jobs exist (T14) — decide the baseline here, re-verify then.
+
+### [T12] `MaxJobs` configuration
 - [ ] `ServerConfig`: add `public const int DefaultMaxJobs = 1`; ctor gains `int maxJobs = DefaultMaxJobs` clamped to ≥ 1 (same pattern as `WaitTimeoutSeconds`); expose `MaxJobs`.
 - [ ] `ConfigFile` DTO gains `int? MaxJobs` (JSON key `max_jobs`, case-insensitive matching already in place); `Load` wires `file.MaxJobs ?? DefaultMaxJobs`.
 - [ ] `ServerConfigTests`: absent → 1; explicit honored; 0/negative → clamped to 1.
 - [ ] README config table/sample documents `max_jobs` (final README pass in T16).
 
-### [T12] Self-contained `GenerationJob` + `LlamaClient`
+### [T13] Self-contained `GenerationJob` + `LlamaClient`
 Requirement: one job owns ALL of its llama-server communications, monitoring, status, and result.
 - [ ] New file `LlamaClient.cs`: every HTTP interaction — health pre-check, /slots T0 snapshot + polling GET, /v1/chat/completions SSE streaming. Shared instance (HttpClient is thread-safe); per-request timeouts via CancellationToken as today.
 - [ ] New file `GenerationJob.cs`: one job = id, status ("running" → "completed"/"failed"/"cancelled"), output/error, per-job `CancelCts`, its `SlotsTracker` + T0, its /slots poll loop, its stopwatch/elapsed, its SSE completion call, and the result-snapshot payload logic (from `TakeResultSnapshot`).
 - [ ] Moves out of `McpServer.cs`: `JobState`, `RunGenerationJobAsync`, `CreateSlotsTrackerAsync`, `PollSlotsAsync`, `CompleteStreamingAsync`, `ExtractChunkContent`, `EmitProgressAsync`. `McpServer` keeps protocol dispatch + the stdout gate.
 - [ ] No behavior change at default config; existing offline tests stay green.
 
-### [T13] Job registry: admission, cancel semantics, concurrent dispatch
+### [T14] Job registry: admission, cancel semantics, concurrent dispatch
 - [ ] New file `JobRegistry.cs`: id→job map + admission. Reject `start` when existing non-terminal (queued/running) jobs ≥ `ServerConfig.MaxJobs` — equivalently, the new job would push the count past max; default 1 reproduces today's single-in-flight guard (`BusyMessageFormat` updated to mention the max). No "queued" status exists yet; admission counts whatever is non-terminal.
 - [ ] `cancel` gains an optional `job_id` argument (schema + `HandleCancelAsync`): present → cancel that job (unknown id → error, mirroring `result`); omitted → cancel ALL non-terminal jobs (user decision); `NoInFlightMessage` only when nothing is non-terminal. `result` unchanged (already per-id).
 - [ ] Concurrent dispatch: `Program.cs`'s sequential `HandleLineAsync` loop blocks everything during `result(wait=true)` — cancel/start can't be served while a client blocks. Dispatch each `tools/call` as its own task (stdout already gated by `_stdoutGate`). This is the "runtime not fully refactored for async" item.
 - [ ] Completed-job retention: `_jobs` grows unbounded; add simple pruning of terminal jobs (cap or TTL — record the choice in DESIGN.md via T16).
 - [ ] E2E tests: MaxJobs=2 accepts two concurrent starts, rejects the third; `cancel(job_id)` hits one job; `cancel()` cancels all; `wait=true` unblocks when cancel arrives via a concurrent request.
 
-### [T14] Async-feedback audit + legacy tool path
-Requirement 3: tools are async now, so continuous feedback may be unnecessary; verify the runtime was fully refactored for that.
-- [ ] Audit each continuous-feedback path, decide remove vs keep (record decisions in DESIGN.md via T16): MCP `notifications/progress` (`EmitProgressAsync` + `_meta.progressToken` plumbing), per-chunk `status.log` lines in the SSE loop, /slots poller log lines.
-- [ ] Legacy sync `consult_deep_reasoner` path (`ToolName` const, branch in `ExecuteToolCallAsync`): remove, or keep as an alias routed through the registry? `TestSupport.MakeToolsCall` defaults to it — if removed, flip the default to `start`.
-- [ ] Check for leftover single-job assumptions: README's "Only one generation is in flight at a time"; `SlotsTracker` slot attribution when N concurrent jobs share a multi-slot backend (cross-attribution risk → DESIGN.md note).
-
 ### [T15] `McpServer.cs` decomposition
-- [ ] After T12–T14, `McpServer.cs` (~960 lines) still mixes protocol plumbing, tool schemas, and dispatch. Extract: JSON-RPC envelopes (`Response`/`ErrorResponse`/`CloneId`/`ToolResult`, `WriteAsync` gate) and tool inputSchema builders (`StartTool`/`ResultTool`/`CancelTool`) into new files (e.g., `JsonRpc.cs`, `ToolSchemas.cs`).
+- [ ] After T11–T14, `McpServer.cs` (~960 lines) still mixes protocol plumbing, tool schemas, and dispatch. Extract: JSON-RPC envelopes (`Response`/`ErrorResponse`/`CloneId`/`ToolResult`, `WriteAsync` gate) and tool inputSchema builders (`StartTool`/`ResultTool`/`CancelTool`) into new files (e.g., `JsonRpc.cs`, `ToolSchemas.cs`).
 - [ ] New classes go in new files per convention; `McpServer` keeps thin dispatch (method routing + tool name → handler).
 - [ ] No protocol/behavior change; offline suite green.
 
