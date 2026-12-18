@@ -35,7 +35,7 @@ Status: **6 open tasks (T11–T16):** async-runtime audit + legacy-path cleanup,
 ## Details
 
 ### [T11] Async-feedback audit + legacy tool path
-Requirement 3: tools are async now, so continuous feedback may be unnecessary; verify the runtime was fully refactored for that. Sequenced first: removal decisions feed the registry (T14), extraction (T13), and `MaxJobs` (T12) work.
+Requirement 3: jobs are async — each begins with `start` and ends with `result` or `cancel` — so continuous feedback may be unnecessary; verify the runtime was fully refactored for that job model. Sequenced first: removal decisions feed the registry (T14), extraction (T13), and `MaxJobs` (T12) work.
 - [ ] Audit each continuous-feedback path, decide remove vs keep (record decisions in DESIGN.md via T16): MCP `notifications/progress` (`EmitProgressAsync` + `_meta.progressToken` plumbing), per-chunk `status.log` lines in the SSE loop, /slots poller log lines.
 - [ ] Legacy sync `consult_deep_reasoner` path (`ToolName` const, branch in `ExecuteToolCallAsync`): remove, or keep as an alias routed through the registry? `TestSupport.MakeToolsCall` defaults to it — if removed, flip the default to `start`.
 - [ ] Check for leftover single-job assumptions: README's "Only one generation is in flight at a time"; `SlotsTracker` slot attribution when N concurrent jobs share a multi-slot backend (cross-attribution risk → DESIGN.md note). Concurrency-dependent items can only be fully verified once concurrent jobs exist (T14) — decide the baseline here, re-verify then.
