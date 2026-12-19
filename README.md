@@ -29,21 +29,23 @@ It uses **no third-party NuGet packages** — just the BCL (`System.Text.Json`, 
 
 ## Build & publish
 
+All paths in these docs are relative to the repo root — run commands from your clone:
+
 ```powershell
 # Build
-dotnet build E:\LlamaMCP\LlamaMCP\LlamaMCP.csproj -c Release
+dotnet build LlamaMCP\LlamaMCP.csproj -c Release
 
 # Publish (framework-dependent, single location)
-dotnet publish E:\LlamaMCP\LlamaMCP\LlamaMCP.csproj -c Release -o E:\LlamaMCP\publish --no-self-contained
+dotnet publish LlamaMCP\LlamaMCP.csproj -c Release -o publish --no-self-contained
 ```
 
-The published executable is `E:\LlamaMCP\publish\LlamaMCP.exe`.
+The published executable is `publish\LlamaMCP.exe`.
 
 ## Configuration
 
 Settings load from a JSON file — **no environment variables**. By default `LlamaMCP.exe` reads `appsettings.json` from its own directory (`AppContext.BaseDirectory`). If that file is missing, built-in generic `llama-server` defaults are used, so the server still starts.
 
-Sample `appsettings.json` (shipped in `E:\LlamaMCP\LlamaMCP\appsettings.json` and copied next to the published exe):
+Sample `appsettings.json` (shipped in `LlamaMCP\appsettings.json` and copied next to the published exe):
 
 ```json
 {
@@ -86,7 +88,7 @@ Add to your Cline MCP settings (`cline_mcp_settings.json`):
 {
   "mcpServers": {
     "llama-deep-reasoner": {
-      "command": "E:\\LlamaMCP\\publish\\LlamaMCP.exe",
+      "command": "C:\\path\\to\\LlamaMCP\\publish\\LlamaMCP.exe",
       "args": [],
       "timeout": 900,
       "disabled": false,
@@ -96,7 +98,7 @@ Add to your Cline MCP settings (`cline_mcp_settings.json`):
 }
 ```
 
-With a custom config file, set `"args": ["--config", "D:\\custom\\config.json"]`. With the default registration above, `LlamaMCP.exe` reads `E:\LlamaMCP\publish\appsettings.json` (shipped by `dotnet publish`).
+Point `command` at the absolute path to your clone's exe — the MCP client launches it directly, so this is the one machine-specific value in these docs (every other path is repo-root-relative). With a custom config file, set `"args": ["--config", "D:\\custom\\config.json"]`. With the default registration above, `LlamaMCP.exe` reads the `appsettings.json` shipped next to it (by `dotnet publish`).
 
 `timeout: 900` (seconds) accommodates long deep-reasoning generations; progress notifications keep the client alive meanwhile.
 

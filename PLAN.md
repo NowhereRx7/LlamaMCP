@@ -1,8 +1,8 @@
 # PLAN — LlamaMCP
 
 Status: **7 open tasks (T11–T17):** `DESIGN.md` seed, async-runtime audit + legacy-path cleanup, multiple concurrent jobs (`MaxJobs` end-to-end), self-contained jobs + job registry, `McpServer.cs` decomposition, README sync + final validation. Last green: build + offline 76/76 (Live not re-run).
-- Offline (default, no backend needed): `dotnet test E:\LlamaMCP\LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category!=Live"`
-- Live (needs reachable llama-server): `dotnet test E:\LlamaMCP\LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category=Live"` — takes ~3.5 min; the backend is slow to answer, **not hung** when it looks idle.
+- Offline (default, no backend needed): `dotnet test LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category!=Live"`
+- Live (needs reachable llama-server): `dotnet test LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category=Live"` — takes ~3.5 min; the backend is slow to answer, **not hung** when it looks idle.
 
 ## Process — task flow — never prune
 
@@ -15,7 +15,7 @@ Ordered lifecycle, one task at a time — each step gates the next:
 5. **Test** — offline suite green (commands in the preamble above); offline tests may run without asking, but **always ask first** (`ask_question`) before running Live tests — slow and hits the shared backend. Never commit failing code — the item stays `[-]`.
 6. **Document** — update `README.md` (user-facing: behavior, config, tool contract) and `DESIGN.md` (design considerations, decisions, rationale) as appropriate; record a decision in its DESIGN.md section when the task makes it, not in a final batch pass. A task is `[x]` only when its docs are updated as appropriate.
 7. **Commit** — mark `[x]` on the Tasks line and all its sub-tasks in the same commit that stages the changed files; brief imperative message; push. Single-run meta tasks need no item — the commit message is the record.
-8. **Publish?** — after commit+push: ask (`ask_question`, like the Live-test gate) whether to refresh `E:\LlamaMCP\publish\` (`dotnet publish` per README) so it matches HEAD. All publish-adjacent outputs (`publish/`, `bin/`, `obj/`, `appsettings.json`) are gitignored — publishing never affects tracked files.
+8. **Publish?** — after commit+push: ask (`ask_question`, like the Live-test gate) whether to refresh `publish\` (`dotnet publish` per README) so it matches HEAD. All publish-adjacent outputs (`publish/`, `bin/`, `obj/`, `appsettings.json`) are gitignored — publishing never affects tracked files.
 
 Re-read checkpoints for this section live in `.cline\rules\plan.md` (task start, post-compaction, before `[x]`, group folding).
 
@@ -28,7 +28,7 @@ Re-read checkpoints for this section live in `.cline\rules\plan.md` (task start,
 
 ## Environment & conventions
 
-- Windows, .NET 10 SDK; solution at `E:\LlamaMCP\LlamaMCP.slnx`; repo layout is nested (`LlamaMCP\` app, `LlamaMCP.Tests\` tests).
+- Windows, .NET 10 SDK; solution `LlamaMCP.slnx` at the repo root; layout is nested (`LlamaMCP\` app, `LlamaMCP.Tests\` tests). All doc paths/commands are repo-root-relative — run them from the clone root.
 - App version is single-sourced in `<Version>` (`LlamaMCP.csproj`); `McpServer.ServerVersion` derives it from assembly metadata — never hardcode a version string in code or docs.
 - Shell is **Windows PowerShell 5.1 (Desktop edition)**, not PowerShell 7: chain commands with `;` (`&&`/`||` throw `ParserError`); `$LASTEXITCODE` is set only by native exes (`dotnet`), not cmdlets, and the harness exit-code field is unreliable; only the final screen of a batch is visible.
 - Test stack: xUnit 2.9.3 + Microsoft.NET.Test.Sdk 17.14.1 (test-only); the app keeps **zero third-party runtime NuGet dependencies** (BCL only). Tests split by `[Trait("Category", ...)]`: `Unit` (offline/deterministic) vs `Live` (needs a reachable llama-server; see `LiveServerTests.cs`).
@@ -94,7 +94,7 @@ Requirement: one job owns ALL of its llama-server communications, monitoring, st
 
 ## Open follow-ups (not blocking)
 
-- Re-publish so `E:\LlamaMCP\publish\` matches HEAD (`dotnet publish E:\LlamaMCP\LlamaMCP\LlamaMCP.csproj -c Release -o E:\LlamaMCP\publish --no-self-contained`, per README). Current output is from 12/13 and its `appsettings.json` still lacks `ToolDescription`/`WaitTimeoutSeconds`.
+- Re-publish so `publish\` matches HEAD (`dotnet publish LlamaMCP\LlamaMCP.csproj -c Release -o publish --no-self-contained`, per README). Current output is from 12/13 and its `appsettings.json` still lacks `ToolDescription`/`WaitTimeoutSeconds`.
 - `E2EProtocolTests.cs` `UnknownMethod_WithId_ReturnsMethodNotFound` indexes `response["error"]!` on a response that may lack the key — harmless today, worth a guard later.
 
 ## History
