@@ -18,7 +18,9 @@ namespace LlamaMCP;
 public sealed class McpServer : IDisposable
 {
     public const string ServerName = "LlamaMCP";
-    public const string ServerVersion = "1.0.0";
+    // Single source of truth: <Version> in LlamaMCP.csproj. Derived from assembly
+    // metadata so one bump flows to serverInfo, the startup banner, deps.json, and the published exe.
+    public static readonly string ServerVersion = typeof(McpServer).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
     public const string ProtocolVersion = "2024-11-05";
     public const string ToolName = "consult_deep_reasoner";
     public const string StartToolName = "start";

@@ -144,7 +144,7 @@ Takes **no arguments**. Cancels the in-flight generation through its cancellatio
 
 ## Protocol details
 
-- JSON-RPC 2.0 over stdio, newline-delimited; MCP `protocolVersion: "2024-11-05"`, `serverInfo: { name: "LlamaMCP", version: "1.0.0" }`.
+- JSON-RPC 2.0 over stdio, newline-delimited; MCP `protocolVersion: "2024-11-05"`, `serverInfo: { name: "LlamaMCP", version: <app version> }` — the app version is single-sourced from `<Version>` in `LlamaMCP.csproj` (`McpServer.ServerVersion` derives it at runtime).
 - Supports `initialize`, `notifications/initialized`, `tools/list`, `tools/call`; unknown methods get `-32601`.
 - A startup banner is written to stderr (never pollutes the stdio JSON channel).
 

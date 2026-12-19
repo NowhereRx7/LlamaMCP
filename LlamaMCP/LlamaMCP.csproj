@@ -5,6 +5,8 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <!-- Single source of truth for the app version; McpServer.ServerVersion derives from it. -->
+    <Version>0.10.0</Version>
   </PropertyGroup>
 
   <ItemGroup>

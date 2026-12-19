@@ -8,13 +8,15 @@ Status: **7 open tasks (T11–T17):** `DESIGN.md` seed, async-runtime audit + le
 
 Ordered lifecycle, one task at a time — each step gates the next:
 
-1. **Pick** — resume the existing `[-]` task, or mark the next todo `[-]`. New work first gets its Tasks line + Details spec, committed and pushed before any code change.
+1. **Pick** — resume the existing `[-]` task, or mark the next todo `[-]`. New work first gets its Tasks line + Details spec, committed and pushed before any code change. At start, bump the version (scheme below); the bump rides on the task's first commit.
 2. **Work** — implement the Details spec sub-task by sub-task, checking off each `- [ ]` as it lands. Follow the spec strictly; if it is wrong or incomplete, update that Details section (commit the doc change) instead of improvising.
 3. **Build** — `dotnet build` green.
 4. **Test** — offline suite green (commands in the preamble above); offline tests may run without asking, but **always ask first** (`ask_question`) before running Live tests — slow and hits the shared backend. Never commit failing code — the item stays `[-]`.
 5. **Document** — update `README.md` (user-facing: behavior, config, tool contract) and `DESIGN.md` (design considerations, decisions, rationale) as appropriate; record a decision in its DESIGN.md section when the task makes it, not in a final batch pass. A task is `[x]` only when its docs are updated as appropriate.
 6. **Commit** — mark `[x]` on the Tasks line and all its sub-tasks in the same commit that stages the changed files; brief imperative message; push. Single-run meta tasks need no item — the commit message is the record.
 7. **Publish?** — after commit+push: ask (`ask_question`, like the Live-test gate) whether to refresh `E:\LlamaMCP\publish\` (`dotnet publish` per README) so it matches HEAD. All publish-adjacent outputs (`publish/`, `bin/`, `obj/`, `appsettings.json`) are gitignored — publishing never affects tracked files.
+
+Version scheme — single source: `<Version>` in `LlamaMCP.csproj`; `McpServer.ServerVersion` derives it from assembly metadata, so one bump flows to `serverInfo`, the startup banner, `deps.json`, and the published exe. Bump **at task start** (step 1), never at completion: task start → Y+1 with Z→0; unplanned work (no PLAN.md task line) → Z+1 on that fix's commit. The version thus identifies the task that produced the state. No git tags for now; x stays 0 while pre-release.
 
 Re-read checkpoints for this section live in `.cline\rules\plan.md` (task start, post-compaction, before `[x]`, group folding).
 
@@ -28,6 +30,7 @@ Re-read checkpoints for this section live in `.cline\rules\plan.md` (task start,
 ## Environment & conventions
 
 - Windows, .NET 10 SDK; solution at `E:\LlamaMCP\LlamaMCP.slnx`; repo layout is nested (`LlamaMCP\` app, `LlamaMCP.Tests\` tests).
+- App version is single-sourced in `<Version>` (`LlamaMCP.csproj`); `McpServer.ServerVersion` derives it from assembly metadata — never hardcode a version string in code or docs.
 - Shell is **Windows PowerShell 5.1 (Desktop edition)**, not PowerShell 7: chain commands with `;` (`&&`/`||` throw `ParserError`); `$LASTEXITCODE` is set only by native exes (`dotnet`), not cmdlets, and the harness exit-code field is unreliable; only the final screen of a batch is visible.
 - Test stack: xUnit 2.9.3 + Microsoft.NET.Test.Sdk 17.14.1 (test-only); the app keeps **zero third-party runtime NuGet dependencies** (BCL only). Tests split by `[Trait("Category", ...)]`: `Unit` (offline/deterministic) vs `Live` (needs a reachable llama-server; see `LiveServerTests.cs`).
 - The Live backend's model is **HUGE and slow**: keep Live payloads minimal (short question, no context, `max_tokens: 64`, thinking off), with exactly one generation-triggering call bounded by a 10-minute guard. Keep any new Live test equally cheap.
