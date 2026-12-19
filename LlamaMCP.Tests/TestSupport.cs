@@ -20,10 +20,10 @@ internal static class TestSupport
 
     /// <summary>
     /// Builds a newline-ready JSON-RPC <c>tools/call</c> request. Defaults to the
-    /// legacy <c>consult_deep_reasoner</c> tool; pass <c>toolName</c> to exercise
-    /// the async contract tools (start/result/cancel).
+    /// async-contract <c>start</c> tool; pass <c>toolName</c> to exercise
+    /// <c>result</c>/<c>cancel</c> or an unknown tool name.
     /// </summary>
-    internal static string MakeToolsCall(int id, JsonObject arguments, JsonObject? meta = null, string toolName = McpServer.ToolName)
+    internal static string MakeToolsCall(int id, JsonObject arguments, JsonObject? meta = null, string toolName = McpServer.StartToolName)
     {
         var parameters = new JsonObject
         {

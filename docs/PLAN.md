@@ -1,6 +1,6 @@
 # PLAN — LlamaMCP
 
-Status: **6 open tasks (T12–T17):** async-runtime audit + legacy-path cleanup, multiple concurrent jobs (`MaxJobs` end-to-end), self-contained jobs + job registry, `McpServer.cs` decomposition, docs sync + final validation. Last green: build + offline 76/76 (Live not re-run).
+Status: **5 open tasks (T13–T17):** multiple concurrent jobs (`MaxJobs` end-to-end), self-contained jobs + job registry, `McpServer.cs` decomposition, docs sync + final validation. Last green: build + offline 73/73 (Live not re-run).
 - Offline (default, no backend needed): `dotnet test LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category!=Live"`
 - Live (needs reachable llama-server): `dotnet test LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category=Live"` — takes ~3.5 min; the backend is slow to answer, **not hung** when it looks idle.
 
@@ -33,7 +33,7 @@ Re-read checkpoints for this section live in `.cline\rules\plan.md` (task start,
 ## Tasks
 
 - [x] **[T11] Docs restructure (DESIGN + DEVELOPMENT)**
-- [ ] **[T12] Async-feedback audit + legacy tool path**
+- [x] **[T12] Async-feedback audit + legacy tool path**
 - [ ] **[T13] Multiple concurrent jobs (`MaxJobs`)**
 - [ ] **[T14] Self-contained `GenerationJob` + `LlamaClient`**
 - [ ] **[T15] Job registry: cancel semantics, concurrent dispatch, retention**
@@ -50,9 +50,9 @@ Requirement 5 (design documentation): design rationale lives in `docs/DESIGN.md`
 
 ### [T12] Async-feedback audit + legacy tool path
 Audit the runtime against the async job model (jobs begin with `start` and end with `result`/`cancel`; rationale in `docs/DESIGN.md` § Progress & feedback reporting). Sequenced before the implementation tasks: removal decisions feed the registry (T15), extraction (T14), and `MaxJobs` (T13) work.
-- [ ] Audit each continuous-feedback path, decide remove vs keep (record decisions in `docs/DESIGN.md`): MCP `notifications/progress` (`EmitProgressAsync` + `_meta.progressToken` plumbing), per-chunk `status.log` lines in the SSE loop, /slots poller log lines.
-- [ ] Legacy sync `consult_deep_reasoner` path (`ToolName` const, branch in `ExecuteToolCallAsync`): remove, or keep as an alias routed through the registry? `TestSupport.MakeToolsCall` defaults to it — if removed, flip the default to `start`.
-- [ ] Check for leftover single-job assumptions: README's "Only one generation is in flight at a time"; `SlotsTracker` slot attribution when N concurrent jobs share a multi-slot backend (cross-attribution risk → `docs/DESIGN.md` note). Concurrency-dependent items can only be fully verified once concurrent jobs exist (T15) — decide the baseline here, re-verify then.
+- [x] Audit each continuous-feedback path, decide remove vs keep (record decisions in `docs/DESIGN.md`): MCP `notifications/progress` (`EmitProgressAsync` + `_meta.progressToken` plumbing), per-chunk `status.log` lines in the SSE loop, /slots poller log lines. — Decided: progress notifications keep, per-chunk SSE status.log lines removed, /slots poller lines keep (DESIGN.md § Progress & feedback reporting).
+- [x] Legacy sync `consult_deep_reasoner` path (`ToolName` const, branch in `ExecuteToolCallAsync`): remove, or keep as an alias routed through the registry? `TestSupport.MakeToolsCall` defaults to it — if removed, flip the default to `start`. — Removed; `ToolName` const deleted, unknown tool names get `-32602`, `MakeToolsCall` default flipped to `start`.
+- [x] Check for leftover single-job assumptions: README's "Only one generation is in flight at a time"; `SlotsTracker` slot attribution when N concurrent jobs share a multi-slot backend (cross-attribution risk → `docs/DESIGN.md` note). Concurrency-dependent items can only be fully verified once concurrent jobs exist (T15) — decide the baseline here, re-verify then. — Baseline recorded in DESIGN.md § Telemetry (telemetry-only risk, re-verify in T15); README wording stays accurate while the limit is 1 (T13 rewords).
 
 ### [T13] Multiple concurrent jobs (`MaxJobs`)
 Configurable concurrent-job limit — end-to-end: config knob, enforcement, tests; default 1 preserves today's behavior (rationale: `docs/DESIGN.md` § Admission control & concurrency).

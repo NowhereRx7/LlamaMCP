@@ -22,7 +22,6 @@ public sealed class McpServer : IDisposable
     // metadata so one bump flows to serverInfo, the startup banner, deps.json, and the published exe.
     public static readonly string ServerVersion = typeof(McpServer).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
     public const string ProtocolVersion = "2024-11-05";
-    public const string ToolName = "consult_deep_reasoner";
     public const string StartToolName = "start";
     public const string ResultToolName = "result";
     public const string CancelToolName = "cancel";
@@ -280,66 +279,9 @@ public sealed class McpServer : IDisposable
             return;
         }
 
-        if (!string.Equals(name, ToolName, StringComparison.Ordinal))
-        {
-            await WriteAsync(ErrorResponse(id, -32602, $"Unknown tool: {name}")).ConfigureAwait(false);
-            return;
-        }
-
-        var question = p?["arguments"]?["question"]?.GetValue<string>();
-        if (string.IsNullOrWhiteSpace(question))
-        {
-            await WriteAsync(ToolResult(id, "Missing required argument 'question'.", isError: true)).ConfigureAwait(false);
-            return;
-        }
-
-        var context = p?["arguments"]?["context"]?.GetValue<string>() ?? string.Empty;
-        var enableThinking = p?["arguments"]?["enable_thinking"]?.GetValue<bool>() ?? false;
-        var maxTokens = p?["arguments"]?["max_tokens"]?.GetValue<int>() ?? DefaultMaxTokens;
-
-        // MCP puts _meta on params; tolerate it also inside arguments for robustness.
-        var progressToken = (p?["_meta"] as JsonObject)?["progressToken"]
-            ?? (p?["arguments"] as JsonObject)?["_meta"]?["progressToken"];
-
-        // 1. Fast health pre-check (~3s timeout).
-        var healthError = await CheckHealthAsync().ConfigureAwait(false);
-        if (healthError is not null)
-        {
-            await WriteAsync(ToolResult(id, healthError, isError: true)).ConfigureAwait(false);
-            return;
-        }
-
-        // 2. T0 slot snapshot (immediately before the completion POST), elapsed-time
-        //    stopwatch, background /slots progress poller, then the streaming completion.
-        var tracker = await CreateSlotsTrackerAsync((question.Length + context.Length) / 4).ConfigureAwait(false);
-        using var pollCts = new CancellationTokenSource();
-        var stopwatch = Stopwatch.StartNew();
-        var pollerTask = PollSlotsAsync(pollCts.Token, tracker, stopwatch);
-        try
-        {
-            // Legacy synchronous path: stdio is processed line-by-line, so cancel()
-            // can never interleave with it — no cancellation token applies here.
-            var reply = await CompleteStreamingAsync(
-                question, context, enableThinking, maxTokens, progressToken, tracker, stopwatch,
-                CancellationToken.None).ConfigureAwait(false);
-            await WriteAsync(ToolResult(id, reply, isError: false)).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
-        {
-            await WriteAsync(ToolResult(id, $"llama-server completion failed: {ex.Message}", isError: true)).ConfigureAwait(false);
-        }
-        finally
-        {
-            pollCts.Cancel();
-            try
-            {
-                await pollerTask;
-            }
-            catch
-            {
-                // Best-effort poller; cancellation must not fail the call.
-            }
-        }
+        // The async trio (start/result/cancel) is the only tool surface; anything
+        // else — including the removed legacy consult_deep_reasoner path — is unknown.
+        await WriteAsync(ErrorResponse(id, -32602, $"Unknown tool: {name}")).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -562,8 +504,8 @@ public sealed class McpServer : IDisposable
         status is "completed" or "failed" or "cancelled";
 
     /// <summary>
-    /// Runs a started job's generation in the background, reusing the same T0 slot
-    /// snapshot, /slots poller, and streaming completion as the synchronous tool path.
+    /// Runs a started job's generation in the background, reusing the T0 slot
+    /// snapshot, /slots poller, and streaming-completion machinery.
     /// The terminal state (plus any error text) is recorded on the job, and the
     /// in-flight guard is released in the same lock acquisition, so a follow-up start
     /// is immediately possible once the job finishes.
@@ -813,8 +755,7 @@ public sealed class McpServer : IDisposable
     /// Streams POST {BaseUrl}/v1/chat/completions (stream: true SSE) and
     /// assembles the reply, emitting MCP notifications/progress when requested.
     /// <paramref name="cancellationToken"/> aborts the request and the read loop
-    /// when the job's <c>cancel</c> tool fires; the legacy synchronous path passes
-    /// <see cref="CancellationToken.None"/>.
+    /// when the job's <c>cancel</c> tool fires.
     /// </summary>
     private async Task<string> CompleteStreamingAsync(
         string question, string context, bool enableThinking, int maxTokens, JsonNode? progressToken,
@@ -872,11 +813,12 @@ public sealed class McpServer : IDisposable
             {
                 reply.Append(content);
 
-                // One consistent token source for progress telemetry: the live /slots
-                // decoded count when available, otherwise the SSE usage count.
+                // One consistent token source for progress notifications: the live
+                // /slots decoded count when available, otherwise the SSE usage count.
+                // (Per-chunk status.log lines were removed in T12: the /slots poller
+                // is the operator-facing channel, with a bounded cadence.)
                 var reported = tracker.DecodedCount > 0 ? tracker.DecodedCount : totalTokens;
                 var elapsed = stopwatch.Elapsed.TotalSeconds;
-                await _progress.LogAsync(FormatGeneratedLine(reported, elapsed, tracker.TokensPerSecond)).ConfigureAwait(false);
                 await EmitProgressAsync(progressToken, reported, elapsed, tracker.TokensPerSecond).ConfigureAwait(false);
             }
         }

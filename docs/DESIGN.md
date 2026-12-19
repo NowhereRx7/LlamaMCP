@@ -15,11 +15,11 @@ Documentation map:
 - **Bounded blocking wait.** `result(wait=true)` blocks until the job settles or `WaitTimeoutSeconds` elapses (clamped ≥ 1); a timed-out wait returns `isError` while the job keeps running — the client is told to call again rather than lose the job.
 - **Per-job cancellation.** Each job owns a `CancellationTokenSource` threaded through its HTTP calls (`SendAsync` + `ReadLineAsync`). `cancel` publishes the terminal `cancelled` status (and freezes elapsed time) *before* firing the token, so a waiting `result` unblocks immediately; repeat cancels are idempotent successes; cancel with nothing in flight is an `isError` no-op.
 - **`Task.WhenAny` cancel signal.** A blocking wait races job completion against a TCS registered on the job's cancellation token (disposed after the await), guaranteeing cancellation unblocks a waiter even if the transport ignores the token.
-- The legacy synchronous `consult_deep_reasoner` path passes `CancellationToken.None` — stdio is line-sequential, so `cancel` can never interleave with it. Its fate (remove vs alias) is an open question under *Progress & feedback reporting*.
+- The legacy synchronous `consult_deep_reasoner` path (`question` parameter, `CancellationToken.None`) was **removed in 0.11.0** (T12 audit): pre-release with no compatibility guarantees, never advertised by `tools/list`, and its shape (uncancellable, blocks the line-sequential stdio loop) contradicts the async job model. Unknown tool names now receive the standard `-32602` error.
 
 ## Admission control & concurrency
 
-- Today's guard is deliberately simple: **single in-flight** — a second `start` while one job is running is rejected with an `isError` busy message naming the in-flight `job_id`.
+- Today's guard is deliberately simple: **single in-flight** — a second `start` while one job is running is rejected with an `isError` busy message naming the in-flight `job_id`. (README's "Only one generation is in flight at a time" stays accurate while the effective limit is 1; T13 rewords it once `MaxJobs` is configurable.)
 - Direction: a **configurable concurrent-job ceiling**, default 1 (preserving today's behavior). Admission counts non-terminal jobs; at capacity, `start` is rejected rather than queued — no "queued" status exists, and rejection keeps the contract total (every `start` either begins a job or explains why not).
 - Open question: whether a queue would ever earn its complexity (ordering, fairness, starvation) versus simple rejection.
 
@@ -33,8 +33,10 @@ Open questions, each recorded here when decided:
 
 ## Progress & feedback reporting
 
-- Three continuous-feedback paths exist: MCP `notifications/progress` (emitted only when the client supplies a `_meta.progressToken`; doubles as a client-timeout keepalive during long generations), per-chunk `status.log` lines from the SSE loop, and `/slots` poller log lines.
-- Open question: in a job model where `start` → `result`/`cancel` brackets the work and the client can poll `result`, continuous *push* feedback may be unnecessary. Audit each path's value before keeping it; whatever survives, the keepalive role of progress notifications must be preserved or replaced.
+- **Feedback-path audit (T12, 0.11.0):** three continuous-feedback paths existed; each was decided as follows:
+  - **MCP `notifications/progress` — keep.** Emitted only when the client supplies a `_meta.progressToken`; it is the sole client-facing push channel and doubles as a client-timeout keepalive during long generations. In a job model where `start` → `result`/`cancel` brackets the work, polling `result` covers clients that opt out of notifications — so the push path stays opt-in, never mandatory.
+  - **Per-chunk `status.log` lines from the SSE loop — removed.** They duplicated the `/slots` poller's `generated:` lines at unbounded frequency (one line per SSE content chunk). The poller is the operator-facing channel: bounded cadence, plus prefill reporting the SSE stream cannot provide.
+  - **`/slots` poller log lines — keep.** Primary operator feedback: `prefill:` and `generated:` lines, tok/s once measurable.
 
 ## Telemetry: /slots polling & attribution
 
@@ -42,7 +44,7 @@ Open questions, each recorded here when decided:
 - **Attribution problem:** which slot is serving *this* request? Single-slot backends get a fast path (that slot is it). Multi-slot (`--parallel`) uses T0 baseline diffing plus `id_task` latching, with a prompt-distance tiebreak when latching is ambiguous (`SlotsTracker.cs`).
 - **Schema-drift tolerance:** newer llama-server builds nest the generated-token count in `next_token[0].n_decoded` rather than top-level `n_decoded`; the extractor prefers the nested value, falls back to top-level, defaults to 0 — telemetry degrades to zero rather than breaking.
 - Telemetry line format: `generated: N tokens (mm:ss[, R.R tok/s])` — elapsed time always, tok/s once measurable.
-- Open question: **attribution under concurrency** — with N concurrent jobs sharing a multi-slot backend, per-job slot attribution is no longer unambiguous (two jobs could latch the same slot, or a job could be attributed another's). Decide the baseline when concurrent jobs are audited; re-verify once they exist.
+- **Attribution under concurrency — baseline decided (T12):** each job owns its own `SlotsTracker`, so with N concurrent jobs (post-`MaxJobs`, T13) the trackers latch independently and a job can be attributed another's slot. Accepted baseline: attribution affects telemetry lines only, never job correctness or cancellation. Re-verify in T15, when concurrent jobs actually exist.
 
 ## KV-cache-aware prefill reporting
 

@@ -171,50 +171,19 @@ public sealed class E2EProtocolTests
 
     [Fact]
     [Trait("Category", "Unit")]
-    public async Task ToolsCall_EmptyQuestion_ReturnsIsErrorWithoutBackendCall()
+    public async Task Start_WhitespacePrompt_ReturnsIsErrorWithoutBackendCall()
     {
         var stub = new StubHttpMessageHandler(_ => TestSupport.Ok());
         var progress = new InMemoryProgressLogger();
         using var server = NewServer(stub, progress, out var stdout);
 
-        await server.HandleLineAsync(TestSupport.MakeToolsCall(1, new JsonObject { ["question"] = "   " }));
+        await server.HandleLineAsync(TestSupport.MakeToolsCall(1, new JsonObject { ["prompt"] = "   " }, toolName: McpServer.StartToolName));
 
         var response = Assert.Single(TestSupport.ParseLines(stdout));
         var result = response["result"]!.AsObject();
         Assert.True(result["isError"]!.GetValue<bool>());
-        Assert.Equal("Missing required argument 'question'.", result["content"]!.AsArray()[0]!.AsObject()["text"]!.GetValue<string>());
+        Assert.Equal("Missing required argument 'prompt'.", result["content"]!.AsArray()[0]!.AsObject()["text"]!.GetValue<string>());
         Assert.Empty(stub.Requests); // no health check, no completion request
-    }
-
-    [Fact]
-    [Trait("Category", "Unit")]
-    public async Task ToolsCall_HappyPath_ForwardsQuestionAndReturnsContent()
-    {
-        var stub = StreamingStub();
-        var progress = new InMemoryProgressLogger();
-        using var server = NewServer(stub, progress, out var stdout);
-
-        await server.HandleLineAsync(TestSupport.MakeToolsCall(3, new JsonObject { ["question"] = "why?" }));
-
-        // First the /health pre-check, then the streaming completion POST.
-        // The background /slots poller runs concurrently and its requests may
-        // interleave, so match on presence rather than exact ordering.
-        var requests = stub.Requests;
-        Assert.Contains(requests, r => r.Path == "/health");
-        var completionRequest = Assert.Single(requests, r => r.Path == "/v1/chat/completions");
-        var payload = JsonNode.Parse(completionRequest.Body!)!.AsObject();
-        Assert.Equal("test-model", payload["model"]!.GetValue<string>());
-        Assert.True(payload["stream"]!.GetValue<bool>());
-        var messages = payload["messages"]!.AsArray();
-        Assert.Equal("user", messages[0]!.AsObject()["role"]!.GetValue<string>());
-        Assert.Equal("why?", messages[0]!.AsObject()["content"]!.GetValue<string>());
-        Assert.Equal("system", messages[1]!.AsObject()["role"]!.GetValue<string>());
-
-        var response = Assert.Single(TestSupport.ParseLines(stdout));
-        Assert.Equal(3, response["id"]!.GetValue<int>());
-        var result = response["result"]!.AsObject();
-        Assert.False(result["isError"]!.GetValue<bool>());
-        Assert.Equal("42 is the answer.", result["content"]!.AsArray()[0]!.AsObject()["text"]!.GetValue<string>());
     }
 
     [Fact]
@@ -225,7 +194,7 @@ public sealed class E2EProtocolTests
         var progress = new InMemoryProgressLogger();
         using var server = NewServer(stub, progress, out var stdout);
 
-        var line = TestSupport.MakeToolsCall(8, new JsonObject(), meta: null).Replace(McpServer.ToolName, "no_such_tool");
+        var line = TestSupport.MakeToolsCall(8, new JsonObject(), toolName: "no_such_tool");
         await server.HandleLineAsync(line);
 
         var response = Assert.Single(TestSupport.ParseLines(stdout));
@@ -237,47 +206,14 @@ public sealed class E2EProtocolTests
 
     [Fact]
     [Trait("Category", "Unit")]
-    public async Task ToolsCall_MissingQuestion_ReturnsIsError()
-    {
-        var stub = new StubHttpMessageHandler(_ => TestSupport.Ok());
-        var progress = new InMemoryProgressLogger();
-        using var server = NewServer(stub, progress, out var stdout);
-
-        await server.HandleLineAsync(TestSupport.MakeToolsCall(4, new JsonObject()));
-
-        var response = Assert.Single(TestSupport.ParseLines(stdout));
-        var result = response["result"]!.AsObject();
-        Assert.True(result["isError"]!.GetValue<bool>());
-        Assert.Equal("Missing required argument 'question'.", result["content"]!.AsArray()[0]!.AsObject()["text"]!.GetValue<string>());
-        Assert.Empty(stub.Requests);
-    }
-
-    [Fact]
-    [Trait("Category", "Unit")]
-    public async Task ToolsCall_BackendUnreachable_ReturnsOfflineMessage()
-    {
-        var stub = new StubHttpMessageHandler(_ => throw new HttpRequestException("connection refused"));
-        var progress = new InMemoryProgressLogger();
-        using var server = NewServer(stub, progress, out var stdout);
-
-        await server.HandleLineAsync(TestSupport.MakeToolsCall(5, new JsonObject { ["question"] = "boom?" }));
-
-        var response = Assert.Single(TestSupport.ParseLines(stdout));
-        var result = response["result"]!.AsObject();
-        Assert.True(result["isError"]!.GetValue<bool>());
-        Assert.Equal(McpServer.OfflineMessage, result["content"]!.AsArray()[0]!.AsObject()["text"]!.GetValue<string>());
-    }
-
-    [Fact]
-    [Trait("Category", "Unit")]
-    public async Task ToolsCall_BackendReturns503_ReturnsLoadingMessage()
+    public async Task Start_BackendReturns503_ReturnsLoadingMessage()
     {
         var stub = new StubHttpMessageHandler(_ =>
             new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) { Content = new StringContent("loading") });
         var progress = new InMemoryProgressLogger();
         using var server = NewServer(stub, progress, out var stdout);
 
-        await server.HandleLineAsync(TestSupport.MakeToolsCall(6, new JsonObject { ["question"] = "still ok?" }));
+        await server.HandleLineAsync(TestSupport.MakeToolsCall(6, new JsonObject { ["prompt"] = "still ok?" }, toolName: McpServer.StartToolName));
 
         var response = Assert.Single(TestSupport.ParseLines(stdout));
         var result = response["result"]!.AsObject();
@@ -320,7 +256,7 @@ public sealed class E2EProtocolTests
 
     [Fact]
     [Trait("Category", "Unit")]
-    public async Task ToolsCall_SingleSlotBackend_EmitsGeneratedProgressLines()
+    public async Task Start_SingleSlotBackend_EmitsGeneratedProgressLines()
     {
         // T0 snapshot (single idle slot) is served to both the T0 fetch and the poller.
         var progress = new InMemoryProgressLogger();
@@ -329,11 +265,14 @@ public sealed class E2EProtocolTests
         using var server = NewServer(stub, progress, out var stdout);
         server.SlotsPollInterval = TimeSpan.FromMilliseconds(25);
 
-        await server.HandleLineAsync(TestSupport.MakeToolsCall(1, new JsonObject { ["question"] = "why?" }));
+        await server.HandleLineAsync(TestSupport.MakeToolsCall(1, new JsonObject { ["prompt"] = "why?" }, toolName: McpServer.StartToolName));
 
-        var response = Assert.Single(TestSupport.ParseLines(stdout));
-        var result = response["result"]!.AsObject();
-        Assert.False(result["isError"]!.GetValue<bool>());
+        var started = Assert.Single(TestSupport.ParseLines(stdout));
+        Assert.False(started["result"]!.AsObject()["isError"]!.GetValue<bool>());
+
+        // Let the background job settle so every /slots poller line is recorded.
+        var jobId = ResultPayload(started)["job_id"]!.GetValue<string>();
+        TestSupport.WaitFor(() => server.GetJobStatus(jobId) == "completed", TimeSpan.FromSeconds(10));
 
         // Every "generated" line carries the elapsed-time portion; the tracker latches
         // onto the single slot as soon as it appears in a poll, so lines do arrive
@@ -351,7 +290,7 @@ public sealed class E2EProtocolTests
 
     [Fact]
     [Trait("Category", "Unit")]
-    public async Task ToolsCall_KvCacheReuseBackend_ReportsCachedTokensInPrefillLine()
+    public async Task Start_KvCacheReuseBackend_ReportsCachedTokensInPrefillLine()
     {
         // The backend reports 60 cached prefix tokens; n_prompt_tokens_processed (40)
         // counts only the uncached tail, so the prefill line must fold in the cached
@@ -372,14 +311,18 @@ public sealed class E2EProtocolTests
         using var server = NewServer(stub, progress, out var stdout);
         server.SlotsPollInterval = TimeSpan.FromMilliseconds(25);
 
-        await server.HandleLineAsync(TestSupport.MakeToolsCall(1, new JsonObject { ["question"] = "why?" }));
+        await server.HandleLineAsync(TestSupport.MakeToolsCall(1, new JsonObject { ["prompt"] = "why?" }, toolName: McpServer.StartToolName));
+
+        var started = Assert.Single(TestSupport.ParseLines(stdout));
+        var jobId = ResultPayload(started)["job_id"]!.GetValue<string>();
+        TestSupport.WaitFor(() => server.GetJobStatus(jobId) == "completed", TimeSpan.FromSeconds(10));
 
         Assert.Contains(progress.Entries, l => l == "prefill: 100/100 (cached: 60)");
     }
 
     [Fact]
     [Trait("Category", "Unit")]
-    public async Task ToolsCall_ProgressNotifications_EchoGeneratedMessage()
+    public async Task Start_ProgressNotifications_EchoGeneratedMessage()
     {
         // No backend activity: the SSE usage count is the only token source, so the
         // notification's progress value must track the per-chunk usage counts (1, then 2).
@@ -389,18 +332,26 @@ public sealed class E2EProtocolTests
         using var server = NewServer(stub, progress, out var stdout);
         server.SlotsPollInterval = TimeSpan.FromSeconds(5); // keep the poller quiet during this test
 
-        await server.HandleLineAsync(TestSupport.MakeToolsCall(1, new JsonObject { ["question"] = "why?" },
-            meta: new JsonObject { ["progressToken"] = 1 }));
+        await server.HandleLineAsync(TestSupport.MakeToolsCall(1, new JsonObject { ["prompt"] = "why?" },
+            meta: new JsonObject { ["progressToken"] = 1 }, toolName: McpServer.StartToolName));
 
-        // stdout carries one notifications/progress line per content chunk plus the final response.
+        // The started payload is the first stdout line; the job's progress notifications
+        // follow asynchronously — wait for the job to settle so both chunks are recorded.
+        var jobId = ResultPayload(Assert.Single(TestSupport.ParseLines(stdout)))["job_id"]!.GetValue<string>();
+        TestSupport.WaitFor(() => server.GetJobStatus(jobId) == "completed", TimeSpan.FromSeconds(10));
+
+        // stdout carries the started payload plus one notifications/progress line per content chunk.
         var lines = TestSupport.ParseLines(stdout);
         var response = Assert.Single(lines, l => l.ContainsKey("result"));
         var result = response["result"]!.AsObject();
         Assert.False(result["isError"]!.GetValue<bool>());
-        Assert.Equal(2, lines.Count(l => l["method"]?.GetValue<string>() == "notifications/progress"));
+        var notifications = lines.Where(l => l["method"]?.GetValue<string>() == "notifications/progress").ToList();
+        Assert.Equal(2, notifications.Count);
 
         // Progress notifications mirror the same "generated: N tokens (mm:ss...)" lines.
-        var generated = GeneratedLines(progress.Entries);
+        var generated = GeneratedLines(notifications
+            .Select(n => n["params"]!.AsObject()["message"]!.GetValue<string>())
+            .ToList());
         Assert.NotEmpty(generated);
         Assert.All(generated, g => Assert.Matches(@"^\d{2}:\d{2}$", g.Time));
         Assert.All(generated, g => Assert.Contains(g.Tokens, new[] { 1, 2 }));
@@ -455,8 +406,11 @@ public sealed class E2EProtocolTests
         var completionRequest = Assert.Single(stub.Requests, r => r.Path == "/v1/chat/completions");
         var completionPayload = JsonNode.Parse(completionRequest.Body!)!.AsObject();
         Assert.Equal("test-model", completionPayload["model"]!.GetValue<string>());
+        Assert.True(completionPayload["stream"]!.GetValue<bool>());
         var messages = completionPayload["messages"]!.AsArray();
+        Assert.Equal("user", messages[0]!.AsObject()["role"]!.GetValue<string>());
         Assert.Equal("why?", messages[0]!.AsObject()["content"]!.GetValue<string>());
+        Assert.Equal("system", messages[1]!.AsObject()["role"]!.GetValue<string>());
     }
 
     [Fact]

@@ -128,8 +128,6 @@ Reports on a job started with `start`. Every payload is JSON text carrying `stat
 
 Takes **no arguments**. Cancels the in-flight generation through its cancellation token and returns `{"status": "cancelled", "job_id": "..."}`; a waiting `result(wait=true)` unblocks immediately. With no generation in flight, responds with an `isError` message (*"No generation is currently in flight to cancel."*).
 
-> **Backward compatibility:** the legacy single-tool name `consult_deep_reasoner` (parameter `question` in place of `prompt`) is still dispatched synchronously, but it is no longer advertised by `tools/list`.
-
 ## Development
 
 - **Contributor documentation** — build & publish, test suite (Unit/Live split), project layout, protocol details: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)
