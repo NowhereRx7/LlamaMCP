@@ -102,6 +102,7 @@ public sealed class E2EProtocolTests
         await server.HandleLineAsync("""{"jsonrpc":"2.0","id":7,"method":"bogus/method"}""");
 
         var response = Assert.Single(TestSupport.ParseLines(stdout));
+        Assert.NotNull(response["error"]);
         Assert.Equal(-32601, response["error"]!.AsObject()["code"]!.GetValue<int>());
     }
 
@@ -115,6 +116,7 @@ public sealed class E2EProtocolTests
         await server.HandleLineAsync("{not json");
 
         var response = Assert.Single(TestSupport.ParseLines(stdout));
+        Assert.NotNull(response["error"]);
         Assert.Equal(-32700, response["error"]!.AsObject()["code"]!.GetValue<int>());
     }
 
@@ -128,6 +130,7 @@ public sealed class E2EProtocolTests
         await server.HandleLineAsync("[1,2,3]");
 
         var response = Assert.Single(TestSupport.ParseLines(stdout));
+        Assert.NotNull(response["error"]);
         Assert.Equal(-32600, response["error"]!.AsObject()["code"]!.GetValue<int>());
     }
 
@@ -198,6 +201,7 @@ public sealed class E2EProtocolTests
         await server.HandleLineAsync(line);
 
         var response = Assert.Single(TestSupport.ParseLines(stdout));
+        Assert.NotNull(response["error"]);
         Assert.Equal(-32602, response["error"]!.AsObject()["code"]!.GetValue<int>());
         Assert.Empty(stub.Requests);
     }
