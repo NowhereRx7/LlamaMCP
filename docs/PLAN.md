@@ -87,7 +87,6 @@ Requirement: one job owns ALL of its llama-server communications, monitoring, st
 
 ## Open follow-ups (not blocking)
 
-- Re-publish so `publish\` matches HEAD (`dotnet publish LlamaMCP\LlamaMCP.csproj -c Release -o publish --no-self-contained`, per README). Current output is from 12/13 and its `appsettings.json` still lacks `ToolDescription`/`WaitTimeoutSeconds`.
 - `E2EProtocolTests.cs` `UnknownMethod_WithId_ReturnsMethodNotFound` indexes `response["error"]!` on a response that may lack the key — harmless today, worth a guard later.
 
 ## History
