@@ -27,20 +27,6 @@ It uses **no third-party NuGet packages** — just the BCL (`System.Text.Json`, 
 - [.NET 10 SDK](https://dotnet.microsoft.com/download)
 - A reachable `llama-server` (or any OpenAI-compatible `/v1/chat/completions` + `/health` + `/slots` backend)
 
-## Build & publish
-
-All paths in these docs are relative to the repo root — run commands from your clone:
-
-```powershell
-# Build
-dotnet build LlamaMCP\LlamaMCP.csproj -c Release
-
-# Publish (framework-dependent, single location)
-dotnet publish LlamaMCP\LlamaMCP.csproj -c Release -o publish --no-self-contained
-```
-
-The published executable is `publish\LlamaMCP.exe`.
-
 ## Configuration
 
 Settings load from a JSON file — **no environment variables**. By default `LlamaMCP.exe` reads `appsettings.json` from its own directory (`AppContext.BaseDirectory`). If that file is missing, built-in generic `llama-server` defaults are used, so the server still starts.
@@ -144,19 +130,7 @@ Takes **no arguments**. Cancels the in-flight generation through its cancellatio
 
 > **Backward compatibility:** the legacy single-tool name `consult_deep_reasoner` (parameter `question` in place of `prompt`) is still dispatched synchronously, but it is no longer advertised by `tools/list`.
 
-## Protocol details
+## Development
 
-- JSON-RPC 2.0 over stdio, newline-delimited; MCP `protocolVersion: "2024-11-05"`, `serverInfo: { name: "LlamaMCP", version: <app version> }` — the app version is single-sourced from `<Version>` in `LlamaMCP.csproj` (`McpServer.ServerVersion` derives it at runtime).
-- Supports `initialize`, `notifications/initialized`, `tools/list`, `tools/call`; unknown methods get `-32601`.
-- A startup banner is written to stderr (never pollutes the stdio JSON channel).
-
-## Project layout
-
-| File | Role |
-|---|---|
-| `Program.cs` | Entry point: wires config, logger, HTTP, stdio loop. |
-| `ServerConfig.cs` | JSON-file configuration (`appsettings.json` + CLI override) with generic llama-server defaults. |
-| `appsettings.json` | Shipped default settings; copied next to the published exe. |
-| `McpServer.cs` | JSON-RPC/MCP protocol handler and all HTTP interaction. |
-| `SlotsTracker.cs` | Works out which `/slots` entry serves the current completion (single-slot fast path; multi-slot T0 diffing + `id_task` latching) and computes elapsed time / tokens-per-second telemetry. |
-| `ProgressLogger.cs` | Appends timestamped progress lines to the configured `LogPath`. |
+- **Contributor documentation** — build & publish, test suite (Unit/Live split), project layout, protocol details: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)
+- **Design rationale** — why the architecture looks the way it does, open design questions: [docs/DESIGN.md](docs/DESIGN.md)

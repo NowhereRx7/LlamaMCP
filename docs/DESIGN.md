@@ -1,0 +1,69 @@
+# DESIGN — LlamaMCP
+
+Design considerations, decisions, and rationale for LlamaMCP's shapes — the *why* behind the architecture, organized by design theme as a whole (not by task). Open questions live under their theme until decided; decisions are recorded in place.
+
+Documentation map:
+
+- `README.md` (root) — user-facing: what it does, configuration, tool contract.
+- `docs/DEVELOPMENT.md` — contributor-facing: build, test, project layout, protocol details.
+- `docs/DESIGN.md` — this file: design rationale and open design questions.
+- `docs/PLAN.md` — temporary working queue (task specs), folded into History and pruned; not documentation.
+
+## Async job model
+
+- **Jobs, not tools, are the async unit.** The three MCP tools (`start` / `result` / `cancel`) form one flow around a single unit: the job. A job begins at `start` and ends at `result`-observable `completed` / `failed` / `cancelled`; the tools are stateless views onto job state, not long-running operations. That is what keeps the stdio loop responsive: `start` returns immediately with a `job_id`.
+- **Bounded blocking wait.** `result(wait=true)` blocks until the job settles or `WaitTimeoutSeconds` elapses (clamped ≥ 1); a timed-out wait returns `isError` while the job keeps running — the client is told to call again rather than lose the job.
+- **Per-job cancellation.** Each job owns a `CancellationTokenSource` threaded through its HTTP calls (`SendAsync` + `ReadLineAsync`). `cancel` publishes the terminal `cancelled` status (and freezes elapsed time) *before* firing the token, so a waiting `result` unblocks immediately; repeat cancels are idempotent successes; cancel with nothing in flight is an `isError` no-op.
+- **`Task.WhenAny` cancel signal.** A blocking wait races job completion against a TCS registered on the job's cancellation token (disposed after the await), guaranteeing cancellation unblocks a waiter even if the transport ignores the token.
+- The legacy synchronous `consult_deep_reasoner` path passes `CancellationToken.None` — stdio is line-sequential, so `cancel` can never interleave with it. Its fate (remove vs alias) is an open question under *Progress & feedback reporting*.
+
+## Admission control & concurrency
+
+- Today's guard is deliberately simple: **single in-flight** — a second `start` while one job is running is rejected with an `isError` busy message naming the in-flight `job_id`.
+- Direction: a **configurable concurrent-job ceiling**, default 1 (preserving today's behavior). Admission counts non-terminal jobs; at capacity, `start` is rejected rather than queued — no "queued" status exists, and rejection keeps the contract total (every `start` either begins a job or explains why not).
+- Open question: whether a queue would ever earn its complexity (ordering, fairness, starvation) versus simple rejection.
+
+## Cancellation & job lifecycle
+
+Open questions, each recorded here when decided:
+
+- **Cancel scoping:** by `job_id` vs cancel-all-non-terminal vs both (optional argument) — undecided.
+- **Retention:** completed jobs stay lookup-able forever today, so the job map grows unbounded; cap vs TTL — undecided.
+- **Dispatch model:** the stdio loop is sequential, so a blocking `result(wait=true)` stalls `cancel`/`start` behind it; each `tools/call` should be dispatched as its own task (stdout writes are already gated).
+
+## Progress & feedback reporting
+
+- Three continuous-feedback paths exist: MCP `notifications/progress` (emitted only when the client supplies a `_meta.progressToken`; doubles as a client-timeout keepalive during long generations), per-chunk `status.log` lines from the SSE loop, and `/slots` poller log lines.
+- Open question: in a job model where `start` → `result`/`cancel` brackets the work and the client can poll `result`, continuous *push* feedback may be unnecessary. Audit each path's value before keeping it; whatever survives, the keepalive role of progress notifications must be preserved or replaced.
+
+## Telemetry: /slots polling & attribution
+
+- Progress comes from polling `GET /slots` (every 3 s, from a T0 snapshot taken immediately before the completion POST), not from the SSE stream — the backend reports slot state there; the completion stream carries only tokens.
+- **Attribution problem:** which slot is serving *this* request? Single-slot backends get a fast path (that slot is it). Multi-slot (`--parallel`) uses T0 baseline diffing plus `id_task` latching, with a prompt-distance tiebreak when latching is ambiguous (`SlotsTracker.cs`).
+- **Schema-drift tolerance:** newer llama-server builds nest the generated-token count in `next_token[0].n_decoded` rather than top-level `n_decoded`; the extractor prefers the nested value, falls back to top-level, defaults to 0 — telemetry degrades to zero rather than breaking.
+- Telemetry line format: `generated: N tokens (mm:ss[, R.R tok/s])` — elapsed time always, tok/s once measurable.
+- Open question: **attribution under concurrency** — with N concurrent jobs sharing a multi-slot backend, per-job slot attribution is no longer unambiguous (two jobs could latch the same slot, or a job could be attributed another's). Decide the baseline when concurrent jobs are audited; re-verify once they exist.
+
+## KV-cache-aware prefill reporting
+
+- llama-server reports `n_prompt_tokens_cache` for KV-cache reuse; a warm cache makes raw "processed" counts misleading (cached prompt tokens were not recomputed). `SlotsTracker` extracts the cached count (`next_token[0]` → root slot, else latched initial `n_past` per `id_task`) into `SlotTelemetry.Cached` via `TryGetCachedCount` / `ResolveCachedTokens`.
+- The prefill line folds it in: `effective = min(total, cached + processed)`, appending `(cached: N)` when cached > 0 — reported prefill progress reflects real work done, capped at the true total.
+
+## Testing strategy
+
+- Tests split by `[Trait("Category", ...)]`: **Unit** (offline, deterministic, in-process stdio E2E against the server itself) vs **Live** (drives a real reachable llama-server). Live is slow and hits a shared backend, so it is gated behind explicit approval.
+- Live-backend constraints are honored by design: the model is huge and slow, so Live payloads stay minimal (short question, no context, `max_tokens: 64`, thinking off) with exactly one generation-triggering call bounded by a 10-minute guard. A background `SlotActivityWatcher` polls `/slots` during Live generation so a bounded-wait timeout distinguishes slow-but-working from a dead backend.
+- Tests load the **real** config path: `ServerConfig.Load` takes an optional `baseDirectory`, and the test csproj links `LlamaMCP/appsettings.json` conditionally (`ProjectReference` does not flow content files). The file is optional at runtime (built-in generic defaults when absent) and untracked/gitignored because it may hold local-network secrets.
+
+## Dependencies, configuration & versioning
+
+- **Zero third-party runtime dependencies** — BCL only (`System.Text.Json`, `HttpClient`/`SocketsHttpHandler`, the stdio loop). Rationale: single-file `net10.0` deploy, trivial auditability, no supply-chain surface for a bridge between a coding agent and a reasoning server. Tests may use xUnit + Microsoft.NET.Test.Sdk (test-only).
+- **JSON config file, no environment variables** (`appsettings.json` next to the exe, overridable via `--config` / `-c` / `--config=` / positional). Parsing is plain `System.Text.Json` (`JsonSerializer.Deserialize<ConfigFile>` in `ServerConfig.ReadFile`): case-insensitive, nullable DTO props + constructor clamping supply defaults — no validation library.
+- **Graceful degradation:** a 3 s `GET /health` gate turns an offline/503 backend into an immediate `isError` ("proceed locally") instead of a hang; a missing *explicit* config errors to stderr with non-zero exit, a missing *default* config falls back to built-in generic defaults so the server still starts.
+- **Version single-sourced** in `<Version>` (`LlamaMCP.csproj`); `McpServer.ServerVersion` derives it from assembly metadata — one bump flows to `serverInfo`, the startup banner, `deps.json`, and the published exe. Never hardcode a version string in code or docs.
+- **stdio hygiene:** the startup banner goes to stderr only; unknown CLI arguments are ignored rather than echoed, so the stdout JSON channel is never polluted.
+
+## Project structure & documentation layout
+
+- Nested solution layout (`LlamaMCP\` app, `LlamaMCP.Tests\` tests); new classes go in new files per convention. Protocol plumbing, tool schemas, and dispatch are separable concerns — `McpServer.cs` currently mixes them and is a known decomposition candidate.
+- Documentation layout: `README.md` stays at the repo root (git hosts render it; it is the user entry point); contributor and design docs live in `docs/` (including the temporary `docs/PLAN.md` working queue — folded into History and pruned, never an archive).
