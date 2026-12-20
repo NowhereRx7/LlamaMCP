@@ -1,6 +1,6 @@
 # PLAN — LlamaMCP
 
-Status: **4 open tasks (T14–T17):** self-contained jobs + job registry, `McpServer.cs` decomposition, docs sync + final validation. Last green: build + offline 83/83 (Live not re-run).
+Status: **4 open tasks (T14–T17):** self-contained jobs + job registry, `McpServer.cs` decomposition, docs sync + final validation. Last green: build + offline 83/83 + Live 3/3 (0.12.0).
 - Offline (default, no backend needed): `dotnet test LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category!=Live"`
 - Live (needs reachable llama-server): `dotnet test LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category=Live"` — takes ~3.5 min; the backend is slow to answer, **not hung** when it looks idle.
 
