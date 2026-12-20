@@ -459,6 +459,46 @@ public sealed class E2EProtocolTests
 
     [Fact]
     [Trait("Category", "Unit")]
+    public async Task Start_MaxJobsTwo_AdmitsTwoConcurrentJobs_RejectsThirdWithCapacityMessage()
+    {
+        // MaxJobs=2: two gated generations stay in flight at once; the third start
+        // must be rejected without touching the backend, naming both in-flight jobs.
+        var gate = new TaskCompletionSource();
+        var stub = GatedCompletionStub(gate);
+        var progress = new InMemoryProgressLogger();
+        var stdout = new StringWriter();
+        using var server = new McpServer(
+            new ServerConfig("http://localhost:8080", "test-model", "test-status.log", maxJobs: 2),
+            progress, stub, stdout);
+        server.SlotsPollInterval = TimeSpan.FromMilliseconds(25);
+
+        await server.HandleLineAsync(TestSupport.MakeToolsCall(1, new JsonObject { ["prompt"] = "first?" }, toolName: McpServer.StartToolName));
+        await server.HandleLineAsync(TestSupport.MakeToolsCall(2, new JsonObject { ["prompt"] = "second?" }, toolName: McpServer.StartToolName));
+
+        // Both starts are accepted while under capacity (no _meta sent, so no progress lines).
+        var accepted = TestSupport.ParseLines(stdout);
+        Assert.Equal(2, accepted.Count);
+        var jobIds = accepted.Select(line => ResultPayload(line)["job_id"]!.GetValue<string>()).ToList();
+        Assert.Equal(2, jobIds.Distinct().Count());
+
+        // The third start exceeds MaxJobs=2: rejected, naming both in-flight jobs.
+        await server.HandleLineAsync(TestSupport.MakeToolsCall(3, new JsonObject { ["prompt"] = "third?" }, toolName: McpServer.StartToolName));
+        var busy = Assert.Single(TestSupport.ParseLines(stdout).Skip(2));
+        var busyResult = busy["result"]!.AsObject();
+        Assert.True(busyResult["isError"]!.GetValue<bool>());
+        var busyText = busyResult["content"]!.AsArray()[0]!.AsObject()["text"]!.GetValue<string>();
+        Assert.All(jobIds, id => Assert.Contains(id, busyText));
+
+        // Once both jobs settle, capacity frees up: a new start is accepted again.
+        gate.SetResult();
+        TestSupport.WaitFor(() => jobIds.All(id => server.GetJobStatus(id) == "completed"), TimeSpan.FromSeconds(10));
+        await server.HandleLineAsync(TestSupport.MakeToolsCall(4, new JsonObject { ["prompt"] = "fourth?" }, toolName: McpServer.StartToolName));
+        var freed = Assert.Single(TestSupport.ParseLines(stdout).Skip(3));
+        Assert.False(freed["result"]!.AsObject()["isError"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
     public async Task Start_BackendUnreachable_ReturnsOfflineMessageAndNoJob()
     {
         var stub = new StubHttpMessageHandler(_ => throw new HttpRequestException("connection refused"));

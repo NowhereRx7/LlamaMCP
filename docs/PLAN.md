@@ -1,6 +1,6 @@
 # PLAN — LlamaMCP
 
-Status: **5 open tasks (T13–T17):** multiple concurrent jobs (`MaxJobs` end-to-end), self-contained jobs + job registry, `McpServer.cs` decomposition, docs sync + final validation. Last green: build + offline 73/73 (Live not re-run).
+Status: **4 open tasks (T14–T17):** self-contained jobs + job registry, `McpServer.cs` decomposition, docs sync + final validation. Last green: build + offline 83/83 (Live not re-run).
 - Offline (default, no backend needed): `dotnet test LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category!=Live"`
 - Live (needs reachable llama-server): `dotnet test LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category=Live"` — takes ~3.5 min; the backend is slow to answer, **not hung** when it looks idle.
 
@@ -21,7 +21,7 @@ Re-read checkpoints for this section live in `.cline\rules\plan.md` (task start,
 
 ## PLAN.md rules — never prune
 
-- Layout: `## Tasks` — one line per task: `- [ ] **[T#] title**`; `## Details` — matching `### [T#] title` spec sections, each a list of `- [ ]` sub-task checkboxes (unmarked prose lines carry requirement/context). Every task ALWAYS has a Details section; the ID is the sole link between a Tasks line and its spec (no `###`/anchor syntax on Tasks lines — titles can be renamed, IDs are stable). IDs sequential; titles match across both. Tasks name end-to-end capabilities (observable behavior), not layers — a task owns its config + enforcement + tests; sub-tasks are the individual implementation items. Specs reference symbol names, not line numbers — line refs rot as code changes.
+- Layout: `## Tasks` — one line per task: `- [ ] **[T#] title**`; `## Details` — matching `### [T#] title` spec sections, each a list of `- [ ]` sub-task checkboxes (unmarked prose lines carry requirement/context). Every task ALWAYS has a Details section; the ID is the sole link between a Tasks line and its spec (no `###`/anchor syntax on Tasks lines — titles can be renamed, IDs are stable). IDs sequential, but don't have to continue from previous commits once Tasks is empty; titles match across both. Tasks name end-to-end capabilities (observable behavior), not layers — a task owns its config + enforcement + tests; sub-tasks are the individual implementation items. Specs reference symbol names, not line numbers — line refs rot as code changes.
 - Markers: `[ ]` todo -> `[-]` in progress -> `[x]` done, on both Tasks lines and sub-tasks; at most one `[-]` at a time — sub-tasks are worked one at a time, in order. Markers are a durable record, not a final-pass annotation: the task line's `[-]` is committed at pick (step 1) and sub-task check-offs land with the commit that stages their work, so history and post-compaction state always show the true status. More bite-size sub-tasks = less context overflow. A task is done only when all its sub-tasks are `[x]` and build+test pass.
 - Cleanup: working queue, not archive — keep ≤ ~150 lines. PLAN.md is an intermediate, temporary working space; the real documentation is code comments + README.md + docs/. When a group of related tasks is complete (all `[x]`, green): delete their Tasks lines and Details sections, replacing them with a one-line `## History` entry (what was built + key files/symbols), in the same commit as the group's final `[x]`. Prune the Fixed requirements section once its contract is fully carried by README + code comments. Never prune: both permanent sections above, the Status/test-commands preamble, Environment & conventions, open task specs, open follow-ups. The durable record is git history + code comments + README.
 - Editing discipline: edit `PLAN.md` with the editor tool (never shell); stage changed files by explicit path (never `git add .`).
@@ -34,7 +34,7 @@ Re-read checkpoints for this section live in `.cline\rules\plan.md` (task start,
 
 - [x] **[T11] Docs restructure (DESIGN + DEVELOPMENT)**
 - [x] **[T12] Async-feedback audit + legacy tool path**
-- [-] **[T13] Multiple concurrent jobs (`MaxJobs`)**
+- [x] **[T13] Multiple concurrent jobs (`MaxJobs`)**
 - [ ] **[T14] Self-contained `GenerationJob` + `LlamaClient`**
 - [ ] **[T15] Job registry: cancel semantics, concurrent dispatch, retention**
 - [ ] **[T16] `McpServer.cs` decomposition**
@@ -56,11 +56,11 @@ Audit the runtime against the async job model (jobs begin with `start` and end w
 
 ### [T13] Multiple concurrent jobs (`MaxJobs`)
 Configurable concurrent-job limit — end-to-end: config knob, enforcement, tests; default 1 preserves today's behavior (rationale: `docs/DESIGN.md` § Admission control & concurrency).
-- [ ] `ServerConfig`: add `public const int DefaultMaxJobs = 1`; ctor gains `int maxJobs = DefaultMaxJobs` clamped to ≥ 1 (same pattern as `WaitTimeoutSeconds`); expose `MaxJobs`.
-- [ ] `ConfigFile` DTO gains `int? MaxJobs` (JSON key `MaxJobs` — PascalCase like every other key; spec originally said `max_jobs`, but `PropertyNameCaseInsensitive` bridges case, not underscores, so that key would never bind); `Load` wires `file.MaxJobs ?? DefaultMaxJobs`.
-- [ ] `McpServer` enforcement: replace the single-in-flight guard with count-based admission — reject `start` when existing non-terminal jobs ≥ `MaxJobs`; update `BusyMessageFormat` to mention the max. No "queued" status exists yet; count whatever is non-terminal. (T15 moves this check into `JobRegistry` on extraction.)
-- [ ] `ServerConfigTests`: absent → 1; explicit honored; 0/negative → clamped to 1.
-- [ ] E2E test: MaxJobs=2 accepts two concurrent starts, rejects the third.
+- [x] `ServerConfig`: add `public const int DefaultMaxJobs = 1`; ctor gains `int maxJobs = DefaultMaxJobs` clamped to ≥ 1 (same pattern as `WaitTimeoutSeconds`); expose `MaxJobs`.
+- [x] `ConfigFile` DTO gains `int? MaxJobs` (JSON key `MaxJobs` — PascalCase like every other key; spec originally said `max_jobs`, but `PropertyNameCaseInsensitive` bridges case, not underscores, so that key would never bind); `Load` wires `file.MaxJobs ?? DefaultMaxJobs`.
+- [x] `McpServer` enforcement: replace the single-in-flight guard with count-based admission — reject `start` when existing non-terminal jobs ≥ `MaxJobs`; update `BusyMessageFormat` to mention the max. No "queued" status exists yet; count whatever is non-terminal. (T15 moves this check into `JobRegistry` on extraction.)
+- [x] `ServerConfigTests`: absent → 1; explicit honored; 0/negative → clamped to 1.
+- [x] E2E test: MaxJobs=2 accepts two concurrent starts, rejects the third.
 
 ### [T14] Self-contained `GenerationJob` + `LlamaClient`
 Requirement: one job owns ALL of its llama-server communications, monitoring, status, and result.

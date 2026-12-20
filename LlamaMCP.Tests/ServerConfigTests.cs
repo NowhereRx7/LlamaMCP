@@ -84,6 +84,7 @@ public sealed class ServerConfigTests : IDisposable
         Assert.Equal(ServerConfig.DefaultLogPath, cfg.LogPath);
         Assert.Equal(ServerConfig.DefaultToolDescription, cfg.ToolDescription);
         Assert.Equal(ServerConfig.DefaultWaitTimeoutSeconds, cfg.WaitTimeoutSeconds);
+        Assert.Equal(ServerConfig.DefaultMaxJobs, cfg.MaxJobs);
     }
 
     [Fact]
@@ -166,6 +167,7 @@ public sealed class ServerConfigTests : IDisposable
         Assert.Equal(ServerConfig.DefaultLogPath, cfg.LogPath);
         Assert.Equal(ServerConfig.DefaultToolDescription, cfg.ToolDescription);
         Assert.Equal(ServerConfig.DefaultWaitTimeoutSeconds, cfg.WaitTimeoutSeconds);
+        Assert.Equal(ServerConfig.DefaultMaxJobs, cfg.MaxJobs);
     }
 
     [Fact]
@@ -237,6 +239,7 @@ public sealed class ServerConfigTests : IDisposable
 
         Assert.Equal(ServerConfig.DefaultToolDescription, cfg.ToolDescription);
         Assert.Equal(ServerConfig.DefaultWaitTimeoutSeconds, cfg.WaitTimeoutSeconds);
+        Assert.Equal(ServerConfig.DefaultMaxJobs, cfg.MaxJobs);
     }
 
     [Theory]
@@ -296,5 +299,62 @@ public sealed class ServerConfigTests : IDisposable
         var cfg = ServerConfig.Load(["--config", path]);
 
         Assert.Equal(1, cfg.WaitTimeoutSeconds);
+    }
+
+    // ---------- Concurrency setting: MaxJobs ----------
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public void Ctor_MaxJobs_DefaultsToOne()
+    {
+        var cfg = new ServerConfig("http://localhost:8080", "m", "status.log");
+
+        Assert.Equal(ServerConfig.DefaultMaxJobs, cfg.MaxJobs);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    [InlineData(int.MinValue)]
+    [Trait("Category", "Unit")]
+    public void Ctor_MaxJobsBelowOne_ClampsToOne(int maxJobs)
+    {
+        var cfg = new ServerConfig("http://localhost:8080", "m", "status.log", maxJobs: maxJobs);
+
+        Assert.Equal(1, cfg.MaxJobs);
+    }
+
+    [Theory]
+    [InlineData(1, 1)]
+    [InlineData(2, 2)]
+    [InlineData(900, 900)]
+    [Trait("Category", "Unit")]
+    public void Ctor_MaxJobsAtOrAboveOne_IsKept(int given, int expected)
+    {
+        var cfg = new ServerConfig("http://localhost:8080", "m", "status.log", maxJobs: given);
+
+        Assert.Equal(expected, cfg.MaxJobs);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public void Load_ConfigFile_MaxJobs_AppliesAndNormalizes()
+    {
+        var path = WriteTempConfig("""{"maxjobs": 4}""");
+
+        var cfg = ServerConfig.Load(["--config", path]);
+
+        Assert.Equal(4, cfg.MaxJobs); // binding is case-insensitive, like every other key
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public void Load_ConfigFile_MaxJobsBelowOne_ClampsToOne()
+    {
+        var path = WriteTempConfig("""{"MaxJobs": 0}""");
+
+        var cfg = ServerConfig.Load(["--config", path]);
+
+        Assert.Equal(1, cfg.MaxJobs);
     }
 }

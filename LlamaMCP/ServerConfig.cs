@@ -23,14 +23,16 @@ public sealed class ServerConfig
     public const string DefaultToolDescription =
         "Delegate a complex or time-consuming prompt to a secondary LLM server. Runs asynchronously in the background.";
     public const int DefaultWaitTimeoutSeconds = 900;
+    public const int DefaultMaxJobs = 1;
 
-    public ServerConfig(string baseUrl, string model, string logPath, string? toolDescription = null, int waitTimeoutSeconds = DefaultWaitTimeoutSeconds)
+    public ServerConfig(string baseUrl, string model, string logPath, string? toolDescription = null, int waitTimeoutSeconds = DefaultWaitTimeoutSeconds, int maxJobs = DefaultMaxJobs)
     {
         BaseUrl = baseUrl.TrimEnd('/');
         Model = model;
         LogPath = logPath;
         ToolDescription = string.IsNullOrWhiteSpace(toolDescription) ? DefaultToolDescription : toolDescription.Trim();
         WaitTimeoutSeconds = waitTimeoutSeconds < 1 ? 1 : waitTimeoutSeconds;
+        MaxJobs = maxJobs < 1 ? 1 : maxJobs;
     }
 
     /// <summary>Root URL of the llama-server / OpenAI-compatible API (no trailing slash).</summary>
@@ -50,6 +52,13 @@ public sealed class ServerConfig
     /// Always at least 1 (clamped in the constructor).
     /// </summary>
     public int WaitTimeoutSeconds { get; }
+
+    /// <summary>
+    /// Maximum number of concurrent (non-terminal) generations admitted at once.
+    /// Always at least 1 (clamped in the constructor); the default 1 preserves the
+    /// original single-in-flight behavior.
+    /// </summary>
+    public int MaxJobs { get; }
 
     /// <summary>Default configuration file location: <c>appsettings.json</c> beside the executable.</summary>
     public static string DefaultConfigPath => Path.Combine(AppContext.BaseDirectory, "appsettings.json");
@@ -112,7 +121,8 @@ public sealed class ServerConfig
             Pick(file.Model, DefaultModel),
             ResolveLogPath(Pick(file.LogPath, DefaultLogPath), baseDir),
             Pick(file.ToolDescription, DefaultToolDescription),
-            file.WaitTimeoutSeconds ?? DefaultWaitTimeoutSeconds);
+            file.WaitTimeoutSeconds ?? DefaultWaitTimeoutSeconds,
+            file.MaxJobs ?? DefaultMaxJobs);
     }
 
     private sealed class ConfigFile
@@ -122,6 +132,7 @@ public sealed class ServerConfig
         public string? LogPath { get; set; }
         public string? ToolDescription { get; set; }
         public int? WaitTimeoutSeconds { get; set; }
+        public int? MaxJobs { get; set; }
     }
 
     private static ConfigFile ReadFile(string path)

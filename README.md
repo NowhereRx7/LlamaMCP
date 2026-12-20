@@ -17,7 +17,7 @@ It uses **no third-party NuGet packages** — just the BCL (`System.Text.Json`, 
 ## Key features
 
 - **Zero external dependencies** — single-file `net10.0` exe, trivial to deploy.
-- **Async job model** — `start` returns immediately with a `job_id` while the generation runs in the background; poll or block via `result`, abort via `cancel`. Only one generation is in flight at a time.
+- **Async job model** — `start` returns immediately with a `job_id` while the generation runs in the background; poll or block via `result`, abort via `cancel`. Up to `MaxJobs` generations run concurrently (default 1).
 - **Graceful degradation** — offline/503 health gate means the local agent is never blocked waiting on a dead remote.
 - **Progress visibility** — `status.log` + MCP progress notifications during long generations, including elapsed time (`mm:ss`) and live generation speed (`R.R tok/s`), correct under multi-slot `--parallel` backends.
 - **SSE streaming** — token-by-token assembly of the remote reply.
@@ -39,7 +39,8 @@ Sample `appsettings.json` (shipped in `LlamaMCP\appsettings.json` and copied nex
   "Model": "default",
   "LogPath": "status.log",
   "ToolDescription": "Delegate a complex or time-consuming prompt to a secondary LLM server. Runs asynchronously in the background.",
-  "WaitTimeoutSeconds": 900
+  "WaitTimeoutSeconds": 900,
+  "MaxJobs": 1
 }
 ```
 
@@ -50,6 +51,7 @@ Sample `appsettings.json` (shipped in `LlamaMCP\appsettings.json` and copied nex
 | `LogPath` | `status.log` (next to the exe) | File where timestamped prefill/generation progress lines are appended. Relative paths resolve against `AppContext.BaseDirectory`. |
 | `ToolDescription` | Generic built-in text (see sample above) | Description advertised for the async `start` tool in `tools/list`. Blank or omitted falls back to the built-in default; values are trimmed. |
 | `WaitTimeoutSeconds` | `900` | Maximum seconds `result(wait=true)` blocks waiting for the in-flight job. Clamped to a minimum of `1`. |
+| `MaxJobs` | `1` | Maximum number of concurrent (non-terminal) generations admitted at once. A `start` at capacity is rejected (never queued). Clamped to a minimum of `1`. |
 
 To point at a remote host, just edit `BaseUrl`/`Model` — e.g. `"BaseUrl": "http://my-server:8080"`, `"Model": "deepseek-v4.1-flash"`.
 
@@ -100,7 +102,7 @@ Point `command` at the absolute path to your clone's exe — the MCP client laun
    - `wait: true` blocks until the job completes, is cancelled, or `WaitTimeoutSeconds` elapses.
 3. Call `cancel` (no arguments) to abort the in-flight generation; any waiting `result(wait=true)` unblocks immediately.
 
-Only **one generation may be in flight at a time**; a second `start` while one is running is rejected with an `isError` busy message naming the in-flight `job_id`. Finished jobs stay lookup-able for the server's lifetime, so `result` can be re-checked after completion.
+Admission is count-based: at most **`MaxJobs`** generations (config setting, default 1) may be in flight at once; a `start` at capacity is rejected with an `isError` busy message naming the configured max and the in-flight `job_id`(s). Finished jobs stay lookup-able for the server's lifetime, so `result` can be re-checked after completion.
 
 ### `start`
 
@@ -126,7 +128,7 @@ Reports on a job started with `start`. Every payload is JSON text carrying `stat
 
 ### `cancel`
 
-Takes **no arguments**. Cancels the in-flight generation through its cancellation token and returns `{"status": "cancelled", "job_id": "..."}`; a waiting `result(wait=true)` unblocks immediately. With no generation in flight, responds with an `isError` message (*"No generation is currently in flight to cancel."*).
+Takes **no arguments**. Cancels the in-flight generation through its cancellation token (with `MaxJobs` > 1, the most recently started one) and returns `{"status": "cancelled", "job_id": "..."}`; a waiting `result(wait=true)` unblocks immediately. With no generation in flight, responds with an `isError` message (*"No generation is currently in flight to cancel."*).
 
 ## Development
 

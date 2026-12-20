@@ -19,8 +19,8 @@ Documentation map:
 
 ## Admission control & concurrency
 
-- Today's guard is deliberately simple: **single in-flight** — a second `start` while one job is running is rejected with an `isError` busy message naming the in-flight `job_id`. (README's "Only one generation is in flight at a time" stays accurate while the effective limit is 1; T13 rewords it once `MaxJobs` is configurable.)
-- Direction: a **configurable concurrent-job ceiling**, default 1 (preserving today's behavior). Admission counts non-terminal jobs; at capacity, `start` is rejected rather than queued — no "queued" status exists, and rejection keeps the contract total (every `start` either begins a job or explains why not).
+- **Configurable concurrent-job ceiling — implemented (T13, 0.12.0):** `MaxJobs` (config setting, default 1 preserving the original single-in-flight behavior) caps how many generations may be in flight at once. Admission counts non-terminal jobs in the job map; at capacity, `start` is rejected with an `isError` busy message (naming the in-flight count, the configured max, and the in-flight `job_id`(s)) rather than queued — no "queued" status exists, and rejection keeps the contract total (every `start` either begins a job or explains why not).
+- Default 1 = the original behavior; raising it lets N concurrent generations share a multi-slot (`--parallel`) backend. Telemetry slot attribution across concurrent jobs is a known telemetry-only limitation (§ Telemetry), re-verified when concurrent jobs become a supported workflow (T15).
 - Open question: whether a queue would ever earn its complexity (ordering, fairness, starvation) versus simple rejection.
 
 ## Cancellation & job lifecycle

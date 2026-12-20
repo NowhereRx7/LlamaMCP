@@ -34,10 +34,11 @@ public sealed class McpServer : IDisposable
     public const string LoadingMessage = "llama-server is currently loading the model into RAM. Try again shortly or proceed locally.";
 
     /// <summary>
-    /// Tool error text ({0} = the in-flight job id) when <c>start</c> is called
-    /// while a generation is already in flight.
+    /// Tool error text ({0} = number of in-flight jobs, {1} = configured
+    /// <see cref="ServerConfig.MaxJobs"/>, {2} = comma-separated in-flight job ids)
+    /// when <c>start</c> is called at the concurrency capacity.
     /// </summary>
-    public const string BusyMessageFormat = "A generation is already in flight (job_id={0}); wait for it to finish or cancel it before starting another.";
+    public const string BusyMessageFormat = "At capacity: {0} generation(s) already in flight (max {1}); in-flight job_id(s): {2}. Wait for one to finish or cancel it before starting another.";
 
     /// <summary>Tool error text when <c>cancel</c> is called while no generation is in flight.</summary>
     public const string NoInFlightMessage = "No generation is currently in flight to cancel.";
@@ -54,10 +55,13 @@ public sealed class McpServer : IDisposable
     private bool _disposed;
 
     // --- start-tool job state --------------------------------------------------
-    // Only one generation may be in flight at a time. Finished jobs stay in _jobs so
-    // the result/cancel tools can look them up (pruning is a follow-up concern).
+    // Admission is count-based: at most ServerConfig.MaxJobs non-terminal jobs at
+    // once (default 1 preserves the original single-in-flight behavior). Finished
+    // jobs stay in _jobs so the result/cancel tools can look them up (pruning is T15).
     private readonly object _jobsGate = new();
     private readonly Dictionary<string, JobState> _jobs = new();
+    // Tracks the most recently started job for the cancel tool; with MaxJobs > 1 this
+    // is not a complete in-flight set (T15 gives cancel proper multi-job semantics).
     private JobState? _runningJob;
 
     /// <summary>
@@ -285,8 +289,9 @@ public sealed class McpServer : IDisposable
     }
 
     /// <summary>
-    /// Handles a <c>start</c> tool call: validates the prompt, enforces the single
-    /// in-flight-job guard, runs the health pre-check, then answers immediately with
+    /// Handles a <c>start</c> tool call: validates the prompt, enforces the capacity
+    /// guard (<see cref="ServerConfig.MaxJobs"/> non-terminal jobs), runs the health
+    /// pre-check, then answers immediately with
     /// <c>{status: "started", job_id, next_action}</c> while the generation runs as a
     /// background task. The outcome is recorded on the job and read back through the
     /// <c>result</c> tool (the <see cref="GetJobStatus"/>/<see cref="GetJobOutput"/>
@@ -301,13 +306,17 @@ public sealed class McpServer : IDisposable
             return;
         }
 
-        // Single in-flight-job guard: reject overlap without touching the backend.
+        // Capacity guard: reject new starts when the configured number of jobs is
+        // already in flight, without touching the backend. Counts non-terminal jobs
+        // (T15 moves this check into JobRegistry on extraction).
         string? busyMessage = null;
         lock (_jobsGate)
         {
-            if (_runningJob is not null)
+            var inFlight = _jobs.Values.Where(job => !IsTerminalStatus(job.Status)).ToList();
+            if (inFlight.Count >= _config.MaxJobs)
             {
-                busyMessage = string.Format(BusyMessageFormat, _runningJob.Id);
+                var ids = string.Join(", ", inFlight.Select(job => job.Id));
+                busyMessage = string.Format(BusyMessageFormat, inFlight.Count, _config.MaxJobs, ids);
             }
         }
 
@@ -506,9 +515,9 @@ public sealed class McpServer : IDisposable
     /// <summary>
     /// Runs a started job's generation in the background, reusing the T0 slot
     /// snapshot, /slots poller, and streaming-completion machinery.
-    /// The terminal state (plus any error text) is recorded on the job, and the
-    /// in-flight guard is released in the same lock acquisition, so a follow-up start
-    /// is immediately possible once the job finishes.
+    /// The terminal state (plus any error text) is recorded on the job, and the job
+    /// stops counting toward the capacity guard in the same lock acquisition, so a
+    /// follow-up start is immediately possible once the job finishes.
     /// </summary>
     private async Task RunGenerationJobAsync(JobState job, string prompt, string context, bool enableThinking, int maxTokens, JsonNode? progressToken)
     {
