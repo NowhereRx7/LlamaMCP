@@ -34,7 +34,7 @@ Re-read checkpoints for this section live in `.cline\rules\plan.md` (task start,
 
 - [x] **[T11] Docs restructure (DESIGN + DEVELOPMENT)**
 - [x] **[T12] Async-feedback audit + legacy tool path**
-- [ ] **[T13] Multiple concurrent jobs (`MaxJobs`)**
+- [-] **[T13] Multiple concurrent jobs (`MaxJobs`)**
 - [ ] **[T14] Self-contained `GenerationJob` + `LlamaClient`**
 - [ ] **[T15] Job registry: cancel semantics, concurrent dispatch, retention**
 - [ ] **[T16] `McpServer.cs` decomposition**
@@ -57,7 +57,7 @@ Audit the runtime against the async job model (jobs begin with `start` and end w
 ### [T13] Multiple concurrent jobs (`MaxJobs`)
 Configurable concurrent-job limit — end-to-end: config knob, enforcement, tests; default 1 preserves today's behavior (rationale: `docs/DESIGN.md` § Admission control & concurrency).
 - [ ] `ServerConfig`: add `public const int DefaultMaxJobs = 1`; ctor gains `int maxJobs = DefaultMaxJobs` clamped to ≥ 1 (same pattern as `WaitTimeoutSeconds`); expose `MaxJobs`.
-- [ ] `ConfigFile` DTO gains `int? MaxJobs` (JSON key `max_jobs`, case-insensitive matching already in place); `Load` wires `file.MaxJobs ?? DefaultMaxJobs`.
+- [ ] `ConfigFile` DTO gains `int? MaxJobs` (JSON key `MaxJobs` — PascalCase like every other key; spec originally said `max_jobs`, but `PropertyNameCaseInsensitive` bridges case, not underscores, so that key would never bind); `Load` wires `file.MaxJobs ?? DefaultMaxJobs`.
 - [ ] `McpServer` enforcement: replace the single-in-flight guard with count-based admission — reject `start` when existing non-terminal jobs ≥ `MaxJobs`; update `BusyMessageFormat` to mention the max. No "queued" status exists yet; count whatever is non-terminal. (T15 moves this check into `JobRegistry` on extraction.)
 - [ ] `ServerConfigTests`: absent → 1; explicit honored; 0/negative → clamped to 1.
 - [ ] E2E test: MaxJobs=2 accepts two concurrent starts, rejects the third.
@@ -82,7 +82,7 @@ Requirement: one job owns ALL of its llama-server communications, monitoring, st
 - [ ] No protocol/behavior change; offline suite green.
 
 ### [T17] Docs sync + final validation
-- [ ] Documentation consistency pass: verify README covers `max_jobs`, cancel's optional `job_id`, multi-job behavior replacing "Only one generation is in flight", feedback-path changes; verify `docs/DESIGN.md` open questions are resolved or recorded and `docs/DEVELOPMENT.md` matches reality (each task updates both as it goes — fill any gaps).
+- [ ] Documentation consistency pass: verify README covers `MaxJobs`, cancel's optional `job_id`, multi-job behavior replacing "Only one generation is in flight", feedback-path changes; verify `docs/DESIGN.md` open questions are resolved or recorded and `docs/DEVELOPMENT.md` matches reality (each task updates both as it goes — fill any gaps).
 - [ ] Final validation: `dotnet build` + offline tests; ask before Live tests.
 
 ## Open follow-ups (not blocking)
