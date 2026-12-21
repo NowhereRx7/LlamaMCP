@@ -95,15 +95,15 @@ Threat model reality check: the client is a trusted local coding agent over stdi
 
 Generate the MCP client config JSON snippet for pasting into a client's config file, removing guess-work. Startup argument, processed **before** `McpServer` starts (no stdio loop, no server construction). Argument naming follows the existing convention in `ServerConfig.Load` (kebab-case `--flag` + ignored unknowns): `--gen-config <client>` — client name case-insensitive (`cline`, `roo`, `zoo`). No config file is read or required for this mode; defaults are built-in.
 
-Shape (Zoo/Cline/Roo share the stdio shape; verify Roo's exact schema during implementation — Zoo adds non-standard extras like `disabled`/`alwaysAllow`):
+Shape (Zoo/Cline/Roo share the stdio shape; verify Roo's exact schema during implementation — Zoo adds non-standard extras like `disabled`/`alwaysAllow`). Outer wrapper is `mcpServers`, keyed by server name; decide the key name during implementation (spec tentatively uses `llamacp`):
 
-- Zoo/Cline: `{ "mcpServers": { "llamacp": { "command": "<exe>", "args": [], "env": {} } } }` — env carries config overrides (e.g. `LLAMAMCP_BASE_URL`) only if/when env-var support exists; today config is file-only, so env is `{}`.
+- Zoo/Cline: `{ "mcpServers": { "<key>": { "command": "<exe>", "args": [], "env": {} } } }` — env carries config overrides (e.g. `LLAMAMCP_BASE_URL`) only if/when env-var support exists; today config is file-only, so env is `{}`. Zoo extras (`disabled`, `alwaysAllow`) are client-specific — include only if the client's schema supports them; do not emit for Cline/Roo unless verified.
 - Command: the published exe path (`publish\LlamaMCP.exe` or the running exe's path); args: none (server reads its own appsettings.json beside the exe).
 - Output: pretty-printed JSON to **stdout** (the paste surface), nothing else on stdout; a one-line confirmation to stderr. Exit 0.
 
 Sub-tasks:
 - [ ] Implement argument parsing in `Program.cs` (or a small new class per convention): detect `--gen-config`, resolve client name case-insensitively, print snippet, exit before `ServerConfig.Load`/`McpServer` wiring.
-- [ ] Client registry: Cline, Roo, Zoo (shape per client; verify Roo's schema against its docs). Unknown client → clear error listing supported names, non-zero exit.
+- [ ] Client registry: Cline, Roo, Zoo (shape per client; verify Roo's schema against its docs; decide the `mcpServers` key name). Unknown client → clear error listing supported names, non-zero exit.
 - [ ] Unit tests: snippet shape per client, case-insensitivity, unknown client error, stdout purity (no banner/progress lines).
 - [ ] Docs: README (usage + per-client paste location), DEVELOPMENT.md if protocol/layout notes apply.
 
