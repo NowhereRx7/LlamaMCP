@@ -104,7 +104,7 @@ Shape (Zoo/Cline/Roo share the stdio shape; verify Roo's exact schema during imp
 
 Sub-tasks:
 - [ ] Implement argument parsing in `Program.cs` (or a small new class per convention): detect `--gen_mcp`, resolve client name case-insensitively, print snippet, exit before `ServerConfig.Load`/`McpServer` wiring.
-- [ ] Client registry: Cline, Roo, Zoo (shape per client; verify Roo's schema — and its config-file location — via web search since Roo is not installed here; decide the `mcpServers` key name). Unknown client → clear error listing supported names, non-zero exit.
+- [ ] Client registry: Cline, Roo, Zoo (shape per client; Roo's global MCP location is recorded in T7 — verify its JSON schema/shape matches; decide the `mcpServers` key name). Unknown client → clear error listing supported names, non-zero exit.
 - [ ] Unit tests: snippet shape per client, case-insensitivity, unknown client error, stdout purity (no banner/progress lines).
 - [ ] Docs: README (usage + per-client paste location), DEVELOPMENT.md if protocol/layout notes apply.
 
@@ -115,5 +115,5 @@ Unscoped placeholder — actual runtime config modification of MCP client config
 Known config locations (verify per client during implementation; user-profile-relative, not hardcoded):
 - Zoo (VS Code extension `zoocodeorganization.zoo-code`): `%APPDATA%\Code\User\globalStorage\zoocodeorganization.zoo-code\settings\mcp_settings.json` (e.g. `C:\Users\<user>\AppData\Roaming\...`).
 - Cline: `%USERPROFILE%\.cline\data\settings\cline_mcp_settings.json` (confirmed by user).
-- Roo: not installed on this machine — location to be verified via web search during implementation.
+- Roo (extension `rooveterinaryinc.roo-cline`): global MCPs at `%APPDATA%\Code\User\globalStorage\rooveterinaryinc.roo-cline\settings\mcp_settings.json` (provided by user; older versions used `cline_mcp_settings.json`). Roo also splits config across `~/.roo` (global rules/skills) and project-root files (workspace overrides) — out of scope for MCP config editing unless decided otherwise.
 
