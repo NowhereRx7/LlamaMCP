@@ -37,7 +37,7 @@ Re-read checkpoints for this section live in `.roo\rules\plan.md` (task start, p
 - [x] **[T13] Multiple concurrent jobs (`MaxJobs`)**
 - [x] **[T14] Self-contained `GenerationJob` + `LlamaClient`**
 - [x] **[T15] Job registry: cancel semantics, concurrent dispatch, retention**
-- [-] **[T16] `McpServer.cs` decomposition**
+- [x] **[T16] `McpServer.cs` decomposition**
 - [ ] **[T17] Docs sync + final validation**
 
 ## Details
@@ -77,9 +77,9 @@ Requirement: one job owns ALL of its llama-server communications, monitoring, st
 - [x] E2E tests: `cancel(job_id)` hits one job; `cancel()` cancels all; `wait=true` unblocks when cancel arrives via a concurrent request; retention prunes the oldest settled jobs past the cap. (MaxJobs admission E2E lives in T13.)
 
 ### [T16] `McpServer.cs` decomposition
-- [ ] After T11–T15, `McpServer.cs` (~960 lines) still mixes protocol plumbing, tool schemas, and dispatch. Extract: JSON-RPC envelopes (`Response`/`ErrorResponse`/`CloneId`/`ToolResult`, `WriteAsync` gate) and tool inputSchema builders (`StartTool`/`ResultTool`/`CancelTool`) into new files (e.g., `JsonRpc.cs`, `ToolSchemas.cs`).
-- [ ] New classes go in new files per convention; `McpServer` keeps thin dispatch (method routing + tool name → handler).
-- [ ] No protocol/behavior change; offline suite green.
+- [x] After T11–T15, `McpServer.cs` (~960 lines) still mixes protocol plumbing, tool schemas, and dispatch. Extract: JSON-RPC envelopes (`Response`/`ErrorResponse`/`CloneId`/`ToolResult`, `WriteAsync` gate) and tool inputSchema builders (`StartTool`/`ResultTool`/`CancelTool`) into new files (e.g., `JsonRpc.cs`, `ToolSchemas.cs`). — Done: `JsonRpc.cs` (internal static: `Version`/`Response`/`ErrorResponse`/`ToolResult`/`CloneId`; the stdout gate stays in `McpServer` as the single writer), `ToolSchemas.cs` (`Start`/`Result`/`Cancel` builders). `McpServer.JsonRpcVersion`/`CloneId` removed; callers (`GenerationJob`, `TestSupport`) updated.
+- [x] New classes go in new files per convention; `McpServer` keeps thin dispatch (method routing + tool name → handler). — Done: `JsonRpc.cs` + `ToolSchemas.cs`; `McpServer` now only routes methods/tool names and handles arguments.
+- [x] No protocol/behavior change; offline suite green. — Build clean; offline 86/86.
 
 ### [T17] Docs sync + final validation
 - [ ] Documentation consistency pass: verify README covers `MaxJobs`, cancel's optional `job_id`, multi-job behavior replacing "Only one generation is in flight", feedback-path changes; verify `docs/DESIGN.md` open questions are resolved or recorded and `docs/DEVELOPMENT.md` matches reality (each task updates both as it goes — fill any gaps).

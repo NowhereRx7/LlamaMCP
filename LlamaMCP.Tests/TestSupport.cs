@@ -37,7 +37,7 @@ internal static class TestSupport
 
         return new JsonObject
         {
-            ["jsonrpc"] = McpServer.JsonRpcVersion,
+            ["jsonrpc"] = JsonRpc.Version,
             ["id"] = id,
             ["method"] = "tools/call",
             ["params"] = parameters

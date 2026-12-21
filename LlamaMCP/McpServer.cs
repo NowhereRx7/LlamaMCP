@@ -26,7 +26,6 @@ public sealed class McpServer : IDisposable
     public const string StartToolName = "start";
     public const string ResultToolName = "result";
     public const string CancelToolName = "cancel";
-    public const string JsonRpcVersion = "2.0";
 
     /// <summary>Tool error text when the health pre-check cannot reach the llama-server.</summary>
     public const string OfflineMessage = "llama-server deep reasoner is currently offline. Proceed locally without waiting for it.";
@@ -99,13 +98,13 @@ public sealed class McpServer : IDisposable
         }
         catch (JsonException)
         {
-            await WriteAsync(ErrorResponse(null, -32700, "Parse error")).ConfigureAwait(false);
+            await WriteAsync(JsonRpc.ErrorResponse(null, -32700, "Parse error")).ConfigureAwait(false);
             return;
         }
 
         if (request is not JsonObject body)
         {
-            await WriteAsync(ErrorResponse(null, -32600, "Invalid Request")).ConfigureAwait(false);
+            await WriteAsync(JsonRpc.ErrorResponse(null, -32600, "Invalid Request")).ConfigureAwait(false);
             return;
         }
 
@@ -115,12 +114,12 @@ public sealed class McpServer : IDisposable
         switch (method)
         {
             case "initialize":
-                await WriteAsync(Response(id, InitializeResult())).ConfigureAwait(false);
+                await WriteAsync(JsonRpc.Response(id, InitializeResult())).ConfigureAwait(false);
                 break;
             case "notifications/initialized":
                 break; // notifications never receive a response
             case "tools/list":
-                await WriteAsync(Response(id, ToolsListResult())).ConfigureAwait(false);
+                await WriteAsync(JsonRpc.Response(id, ToolsListResult())).ConfigureAwait(false);
                 break;
             case "tools/call":
                 await ExecuteToolCallAsync(id, body["params"] as JsonObject).ConfigureAwait(false);
@@ -128,27 +127,11 @@ public sealed class McpServer : IDisposable
             default:
                 if (id is not null)
                 {
-                    await WriteAsync(ErrorResponse(id, -32601, $"Method not found: {method}")).ConfigureAwait(false);
+                    await WriteAsync(JsonRpc.ErrorResponse(id, -32601, $"Method not found: {method}")).ConfigureAwait(false);
                 }
                 break;
         }
     }
-
-    private static JsonNode Response(JsonNode? id, JsonNode result) => new JsonObject
-    {
-        ["jsonrpc"] = JsonRpcVersion,
-        ["id"] = CloneId(id) ?? JsonValue.Create(0),
-        ["result"] = result
-    };
-
-    private static JsonNode ErrorResponse(JsonNode? id, int code, string message) => new JsonObject
-    {
-        ["jsonrpc"] = JsonRpcVersion,
-        ["id"] = CloneId(id) ?? JsonValue.Create(0),
-        ["error"] = new JsonObject { ["code"] = code, ["message"] = message }
-    };
-
-    internal static JsonNode? CloneId(JsonNode? id) => id is null ? null : JsonNode.Parse(id.ToJsonString());
 
     private static JsonNode InitializeResult() => new JsonObject
     {
@@ -160,106 +143,13 @@ public sealed class McpServer : IDisposable
     /// <summary>
     /// The three async tools advertised by <c>tools/list</c>: <c>start</c> (kick off a
     /// background generation), <c>result</c> (poll or block for a job's outcome), and
-    /// <c>cancel</c> (abort the in-flight generation). The <c>start</c> tool's description
-    /// comes from configuration (<see cref="ServerConfig.ToolDescription"/>).
+    /// <c>cancel</c> (abort the in-flight generation). Schemas live in
+    /// <see cref="ToolSchemas"/>; the <c>start</c> tool's description comes from
+    /// configuration (<see cref="ServerConfig.ToolDescription"/>).
     /// </summary>
     private JsonNode ToolsListResult() => new JsonObject
     {
-        ["tools"] = new JsonArray(StartTool(), ResultTool(), CancelTool())
-    };
-
-    private JsonObject StartTool() => new()
-    {
-        ["name"] = StartToolName,
-        ["description"] = _config.ToolDescription,
-        ["inputSchema"] = new JsonObject
-        {
-            ["type"] = "object",
-            ["properties"] = new JsonObject
-            {
-                ["prompt"] = new JsonObject
-                {
-                    ["type"] = "string",
-                    ["description"] = "The prompt to delegate to the remote reasoning model."
-                },
-                ["context"] = new JsonObject
-                {
-                    ["type"] = "string",
-                    ["description"] = "Optional self-contained context: relevant code snippets, diffs, error logs, and constraints. The remote server has no filesystem access."
-                },
-                ["enable_thinking"] = new JsonObject
-                {
-                    ["type"] = "boolean",
-                    ["description"] = "Enable extended step-by-step reasoning (significantly slower; use only for hard logic/architecture problems). Default: false.",
-                    ["default"] = false
-                },
-                ["max_tokens"] = new JsonObject
-                {
-                    ["type"] = "integer",
-                    ["description"] = "Maximum output tokens (keep <= 2048 for fast turnarounds unless requesting a large design). Default: 2048.",
-                    ["default"] = 2048
-                }
-            },
-            ["required"] = new JsonArray("prompt")
-        }
-    };
-
-    private static JsonObject ResultTool() => new()
-    {
-        ["name"] = ResultToolName,
-        ["description"] = "Check the status of a job started with start, or block until it finishes.",
-        ["inputSchema"] = new JsonObject
-        {
-            ["type"] = "object",
-            ["properties"] = new JsonObject
-            {
-                ["job_id"] = new JsonObject
-                {
-                    ["type"] = "string",
-                    ["description"] = "The job id returned by start."
-                },
-                ["wait"] = new JsonObject
-                {
-                    ["type"] = "boolean",
-                    ["description"] = "When true, block until the job completes, is cancelled, or the configured wait timeout elapses. Default: false.",
-                    ["default"] = false
-                }
-            },
-            ["required"] = new JsonArray("job_id")
-        }
-    };
-
-    private static JsonObject CancelTool() => new()
-    {
-        ["name"] = CancelToolName,
-        ["description"] = "Cancel a running generation, or every in-flight generation when job_id is omitted. A waiting result(wait=true) call unblocks immediately.",
-        ["inputSchema"] = new JsonObject
-        {
-            ["type"] = "object",
-            ["properties"] = new JsonObject
-            {
-                ["job_id"] = new JsonObject
-                {
-                    ["type"] = "string",
-                    ["description"] = "The job id to cancel; omit to cancel every in-flight job."
-                }
-            }
-        }
-    };
-
-    private static JsonNode ToolResult(JsonNode? id, string text, bool isError) => new JsonObject
-    {
-        ["jsonrpc"] = JsonRpcVersion,
-        ["id"] = CloneId(id) ?? JsonValue.Create(0),
-        ["result"] = new JsonObject
-        {
-            ["content"] = new JsonArray(new JsonObject
-            {
-                ["type"] = "text",
-                ["text"] = text
-            }),
-            ["isError"] = isError
-        }
+        ["tools"] = new JsonArray(ToolSchemas.Start(_config.ToolDescription), ToolSchemas.Result(), ToolSchemas.Cancel())
     };
 
     private async Task ExecuteToolCallAsync(JsonNode? id, JsonNode? paramsNode)
@@ -287,7 +177,7 @@ public sealed class McpServer : IDisposable
 
         // The async trio (start/result/cancel) is the only tool surface; anything
         // else — including the removed legacy consult_deep_reasoner path — is unknown.
-        await WriteAsync(ErrorResponse(id, -32602, $"Unknown tool: {name}")).ConfigureAwait(false);
+        await WriteAsync(JsonRpc.ErrorResponse(id, -32602, $"Unknown tool: {name}")).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -304,7 +194,7 @@ public sealed class McpServer : IDisposable
         var prompt = p?["arguments"]?["prompt"]?.GetValue<string>();
         if (string.IsNullOrWhiteSpace(prompt))
         {
-            await WriteAsync(ToolResult(id, "Missing required argument 'prompt'.", isError: true)).ConfigureAwait(false);
+            await WriteAsync(JsonRpc.ToolResult(id, "Missing required argument 'prompt'.", isError: true)).ConfigureAwait(false);
             return;
         }
 
@@ -314,7 +204,7 @@ public sealed class McpServer : IDisposable
         var busyMessage = _registry.Register(job);
         if (busyMessage is not null)
         {
-            await WriteAsync(ToolResult(id, busyMessage, isError: true)).ConfigureAwait(false);
+            await WriteAsync(JsonRpc.ToolResult(id, busyMessage, isError: true)).ConfigureAwait(false);
             return;
         }
 
@@ -323,7 +213,7 @@ public sealed class McpServer : IDisposable
         if (healthError is not null)
         {
             _registry.Release(job.Id);
-            await WriteAsync(ToolResult(id, healthError, isError: true)).ConfigureAwait(false);
+            await WriteAsync(JsonRpc.ToolResult(id, healthError, isError: true)).ConfigureAwait(false);
             return;
         }
 
@@ -346,7 +236,7 @@ public sealed class McpServer : IDisposable
             ["job_id"] = job.Id,
             ["next_action"] = $"Call result with job_id {job.Id} (wait=true blocks until the generation finishes)."
         };
-        await WriteAsync(ToolResult(id, payload.ToJsonString(), isError: false)).ConfigureAwait(false);
+        await WriteAsync(JsonRpc.ToolResult(id, payload.ToJsonString(), isError: false)).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -362,7 +252,7 @@ public sealed class McpServer : IDisposable
         var jobId = p?["arguments"]?["job_id"]?.GetValue<string>();
         if (string.IsNullOrWhiteSpace(jobId))
         {
-            await WriteAsync(ToolResult(id, "Missing required argument 'job_id'.", isError: true)).ConfigureAwait(false);
+            await WriteAsync(JsonRpc.ToolResult(id, "Missing required argument 'job_id'.", isError: true)).ConfigureAwait(false);
             return;
         }
 
@@ -370,7 +260,7 @@ public sealed class McpServer : IDisposable
 
         if (job is null)
         {
-            await WriteAsync(ToolResult(id, $"Unknown job_id: {jobId}", isError: true)).ConfigureAwait(false);
+            await WriteAsync(JsonRpc.ToolResult(id, $"Unknown job_id: {jobId}", isError: true)).ConfigureAwait(false);
             return;
         }
 
@@ -403,7 +293,7 @@ public sealed class McpServer : IDisposable
         }
 
         var snapshot = job.TakeResultSnapshot(timedOut);
-        await WriteAsync(ToolResult(id, snapshot.ToJsonString(), isError: timedOut)).ConfigureAwait(false);
+        await WriteAsync(JsonRpc.ToolResult(id, snapshot.ToJsonString(), isError: timedOut)).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -426,7 +316,7 @@ public sealed class McpServer : IDisposable
             var job = _registry.TryCancel(jobId);
             if (job is null)
             {
-                await WriteAsync(ToolResult(id, $"Unknown job_id: {jobId}", isError: true)).ConfigureAwait(false);
+                await WriteAsync(JsonRpc.ToolResult(id, $"Unknown job_id: {jobId}", isError: true)).ConfigureAwait(false);
                 return;
             }
 
@@ -439,7 +329,7 @@ public sealed class McpServer : IDisposable
 
         if (cancelled.Count == 0)
         {
-            await WriteAsync(ToolResult(id, NoInFlightMessage, isError: true)).ConfigureAwait(false);
+            await WriteAsync(JsonRpc.ToolResult(id, NoInFlightMessage, isError: true)).ConfigureAwait(false);
             return;
         }
 
@@ -448,7 +338,7 @@ public sealed class McpServer : IDisposable
             ["status"] = "cancelled",
             ["job_ids"] = new JsonArray(cancelled.Select(job => (JsonNode)JsonValue.Create(job.Id)).ToArray())
         };
-        await WriteAsync(ToolResult(id, payload.ToJsonString(), isError: false)).ConfigureAwait(false);
+        await WriteAsync(JsonRpc.ToolResult(id, payload.ToJsonString(), isError: false)).ConfigureAwait(false);
     }
 
     /// <summary>

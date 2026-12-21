@@ -238,11 +238,11 @@ internal sealed class GenerationJob
 
         await _emitNotification(new JsonObject
         {
-            ["jsonrpc"] = McpServer.JsonRpcVersion,
+            ["jsonrpc"] = JsonRpc.Version,
             ["method"] = "notifications/progress",
             ["params"] = new JsonObject
             {
-                ["progressToken"] = McpServer.CloneId(progressToken) ?? JsonValue.Create(0),
+                ["progressToken"] = JsonRpc.CloneId(progressToken) ?? JsonValue.Create(0),
                 ["progress"] = tokens,
                 ["total"] = JsonValue.Create(0),
                 ["message"] = FormatGeneratedLine(tokens, elapsedSeconds, tokensPerSecond)

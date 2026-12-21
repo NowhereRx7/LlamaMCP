@@ -45,7 +45,9 @@ Live-backend constraints (see `DESIGN.md` § Testing strategy): keep Live payloa
 | `ServerConfig.cs` | JSON-file configuration (`appsettings.json` + CLI override) with generic llama-server defaults. |
 | `appsettings.json` | Shipped default settings; copied next to the published exe. |
 | `LlamaClient.cs` | Every HTTP interaction with the backend: health pre-check (`GET /health`), `/slots` snapshot + polling `GET`, and the streaming SSE `POST /v1/chat/completions`. One shared instance serves all jobs (HttpClient is thread-safe); the injected handler makes it mockable in tests. |
-| `McpServer.cs` | JSON-RPC/MCP protocol handling: JSON-RPC plumbing, MCP method dispatch, the `start`/`result`/`cancel` tool schemas and argument handling. Delegates job state to `GenerationJob`/`JobRegistry`. |
+| `McpServer.cs` | Thin protocol dispatch: MCP method routing, tool name → handler, tool argument handling, and the stdout write gate. Delegates envelope construction to `JsonRpc.cs`, tool schemas to `ToolSchemas.cs`, job state to `GenerationJob`/`JobRegistry`. |
+| `JsonRpc.cs` | JSON-RPC 2.0 envelope construction: success/error responses, tool-call result wrappers, request-id cloning. Pure node shaping — no dispatch. |
+| `ToolSchemas.cs` | The `start`/`result`/`cancel` tool definitions served by `tools/list` (names, descriptions, input schemas). Pure shapes — no dispatch. |
 | `GenerationJob.cs` | One background generation: owns its cancellation token, stopwatch, and `/slots` poller; streams the completion and records its terminal status. |
 | `JobRegistry.cs` | The id→job map: count-based admission (`MaxJobs`), cancel targeting, and settled-job retention (fixed cap, pruned at admission — see `DESIGN.md`). |
 | `SlotsTracker.cs` | Works out which `/slots` entry serves the current completion (single-slot fast path; multi-slot T0 diffing + `id_task` latching) and computes elapsed time / tokens-per-second telemetry. |
