@@ -1,6 +1,6 @@
 # PLAN — LlamaMCP
 
-Status: **4 open tasks (T2–T5), none picked.** T1 complete: test-suite refactor split `E2EProtocolTests.cs` into `ProtocolSurfaceTests.cs` (protocol surface) + `JobLifecycleTests.cs` (start/result/cancel + telemetry); shared stub builders moved to `TestSupport.cs`. Last green: build + offline 86/86 (0.16.0). The Status line is a working snapshot, not a Process gate — update it when the queue state changes.
+Status: **5 open tasks (T2–T6), none picked.** T1 complete: test-suite refactor split `E2EProtocolTests.cs` into `ProtocolSurfaceTests.cs` (protocol surface) + `JobLifecycleTests.cs` (start/result/cancel + telemetry); shared stub builders moved to `TestSupport.cs`. Last green: build + offline 86/86 (0.16.0). The Status line is a working snapshot, not a Process gate — update it when the queue state changes.
 - Offline (default, no backend needed): `dotnet test LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category!=Live"`
 - Live (needs reachable llama-server): `dotnet test LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category=Live"` — takes ~3.5 min; the backend is slow to answer, **not hung** when it looks idle.
 
@@ -36,6 +36,7 @@ Re-read checkpoints for this section live in `.roo\rules\plan.md` (task start, p
 - [ ] **[T3] Developer experience: graceful shutdown + config validation**
 - [ ] **[T4] Observability: structured logging and request tracing**
 - [ ] **[T5] Security: input sanitization and resource limits**
+- [ ] **[T6] MCP client config generation (`gen-config`)**
 
 ## Details
 
@@ -89,4 +90,20 @@ Threat model reality check: the client is a trusted local coding agent over stdi
 - [ ] Decide the actual threat model in DESIGN.md (trusted local client vs hostile input); scope the task accordingly.
 - [ ] If bounds are adopted: cap request line size and `prompt`/`context` length with standard JSON-RPC error codes; tests for rejection.
 - [ ] Docs: security model in DESIGN.md.
+
+### [T6] MCP client config generation (`gen-config`)
+
+Generate the MCP client config JSON snippet for pasting into a client's config file, removing guess-work. Startup argument, processed **before** `McpServer` starts (no stdio loop, no server construction). Argument naming follows the existing convention in `ServerConfig.Load` (kebab-case `--flag` + ignored unknowns): `--gen-config <client>` — client name case-insensitive (`cline`, `roo`, `zoo`). No config file is read or required for this mode; defaults are built-in.
+
+Shape (Zoo/Cline/Roo share the stdio shape; verify Roo's exact schema during implementation — Zoo adds non-standard extras like `disabled`/`alwaysAllow`):
+
+- Zoo/Cline: `{ "mcpServers": { "llamacp": { "command": "<exe>", "args": [], "env": {} } } }` — env carries config overrides (e.g. `LLAMAMCP_BASE_URL`) only if/when env-var support exists; today config is file-only, so env is `{}`.
+- Command: the published exe path (`publish\LlamaMCP.exe` or the running exe's path); args: none (server reads its own appsettings.json beside the exe).
+- Output: pretty-printed JSON to **stdout** (the paste surface), nothing else on stdout; a one-line confirmation to stderr. Exit 0.
+
+Sub-tasks:
+- [ ] Implement argument parsing in `Program.cs` (or a small new class per convention): detect `--gen-config`, resolve client name case-insensitively, print snippet, exit before `ServerConfig.Load`/`McpServer` wiring.
+- [ ] Client registry: Cline, Roo, Zoo (shape per client; verify Roo's schema against its docs). Unknown client → clear error listing supported names, non-zero exit.
+- [ ] Unit tests: snippet shape per client, case-insensitivity, unknown client error, stdout purity (no banner/progress lines).
+- [ ] Docs: README (usage + per-client paste location), DEVELOPMENT.md if protocol/layout notes apply.
 
