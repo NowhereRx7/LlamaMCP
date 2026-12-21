@@ -35,7 +35,7 @@ Re-read checkpoints for this section live in `.cline\rules\plan.md` (task start,
 - [x] **[T11] Docs restructure (DESIGN + DEVELOPMENT)**
 - [x] **[T12] Async-feedback audit + legacy tool path**
 - [x] **[T13] Multiple concurrent jobs (`MaxJobs`)**
-- [ ] **[T14] Self-contained `GenerationJob` + `LlamaClient`**
+- [-] **[T14] Self-contained `GenerationJob` + `LlamaClient`**
 - [ ] **[T15] Job registry: cancel semantics, concurrent dispatch, retention**
 - [ ] **[T16] `McpServer.cs` decomposition**
 - [ ] **[T17] Docs sync + final validation**
