@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -6,8 +7,9 @@ namespace LlamaMCP.Tests;
 
 /// <summary>
 /// Shared helpers for the test project: a fully controllable <see cref="HttpMessageHandler"/>
-/// stub (no real network access), a JSON-lines parser for captured stdout, and a builder
-/// for <c>tools/call</c> JSON-RPC request lines.
+/// stub (no real network access), a JSON-lines parser for captured stdout, a builder
+/// for <c>tools/call</c> JSON-RPC request lines, and stub builders that stand in for
+/// the llama-server backend (health, SSE completion streams, gated completions, /slots).
 /// </summary>
 internal static class TestSupport
 {
@@ -46,6 +48,78 @@ internal static class TestSupport
 
     internal static HttpResponseMessage Ok(string body = "") =>
         new(HttpStatusCode.OK) { Content = new StringContent(body) };
+
+    /// <summary>
+    /// The canned two-chunk SSE completion body ("42" + " is the answer." plus
+    /// [DONE]); each content chunk carries the running usage.completion_tokens
+    /// count, mirroring how llama-server reports incremental completion usage.
+    /// </summary>
+    internal static string DefaultSseCompletionBody =>
+        "data: {\"choices\":[{\"delta\":{\"content\":\"42\"}}],\"usage\":{\"completion_tokens\":1}}\n"
+        + "data: {\"choices\":[{\"delta\":{\"content\":\" is the answer.\"}}],\"usage\":{\"completion_tokens\":2}}\n"
+        + "data: [DONE]\n\n";
+
+    /// <summary>
+    /// Stub that answers every completion POST with an SSE completion stream
+    /// (two content chunks plus [DONE]) and every other path (health pre-check,
+    /// /slots polls) with <paramref name="nonCompletionBody"/>.
+    /// </summary>
+    internal static StubHttpMessageHandler StreamingStub(string nonCompletionBody = "")
+    {
+        var sse = DefaultSseCompletionBody;
+        return new StubHttpMessageHandler(request =>
+            request.RequestUri?.AbsolutePath == "/v1/chat/completions"
+                ? new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StreamContent(new MemoryStream(Encoding.UTF8.GetBytes(sse)))
+                }
+                : Ok(nonCompletionBody));
+    }
+
+    /// <summary>
+    /// Stub whose completion POST blocks until <paramref name="gate"/> is signaled;
+    /// every other path (health pre-check, /slots polls) answers 200 OK.
+    /// </summary>
+    internal static StubHttpMessageHandler GatedCompletionStub(TaskCompletionSource gate)
+    {
+        var sse = DefaultSseCompletionBody;
+        return new StubHttpMessageHandler(request =>
+            request.RequestUri?.AbsolutePath == "/v1/chat/completions"
+                ? (gate.Task.Wait(TimeSpan.FromSeconds(10))
+                    ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new MemoryStream(Encoding.UTF8.GetBytes(sse))) }
+                    : throw new TimeoutException("completion was never released"))
+                : Ok());
+    }
+
+    /// <summary>
+    /// Builds an <see cref="McpServer"/> over <paramref name="handler"/> capturing
+    /// stdout into the <paramref name="stdout"/> out-parameter.
+    /// </summary>
+    internal static McpServer NewServer(HttpMessageHandler handler, InMemoryProgressLogger progress, out StringWriter stdout)
+    {
+        stdout = new StringWriter();
+        return new McpServer(TestConfig(), progress, handler, stdout);
+    }
+
+    internal static ServerConfig TestConfig(
+        string baseUrl = "http://localhost:8080",
+        string model = "test-model",
+        string logPath = "test-status.log",
+        int waitTimeoutSeconds = ServerConfig.DefaultWaitTimeoutSeconds,
+        int maxJobs = ServerConfig.DefaultMaxJobs) =>
+        new(baseUrl, model, logPath, waitTimeoutSeconds: waitTimeoutSeconds, maxJobs: maxJobs);
+
+    /// <summary>Parses the JSON payload carried by a tool-call result content text.</summary>
+    internal static JsonObject ResultPayload(JsonObject responseLine) =>
+        JsonNode.Parse(responseLine["result"]!.AsObject()["content"]!.AsArray()[0]!.AsObject()["text"]!.GetValue<string>())!.AsObject();
+
+    /// <summary>Drives a <c>start</c> call against <paramref name="server"/> and returns the started job id.</summary>
+    internal static async Task<string> StartJobAsync(McpServer server, StringWriter stdout)
+    {
+        await server.HandleLineAsync(MakeToolsCall(1, new JsonObject { ["prompt"] = "why?" }, toolName: McpServer.StartToolName));
+        var started = Assert.Single(ParseLines(stdout));
+        return ResultPayload(started)["job_id"]!.GetValue<string>();
+    }
 
     /// <summary>
     /// Spins until <paramref name="condition"/> holds or <paramref name="timeout"/>

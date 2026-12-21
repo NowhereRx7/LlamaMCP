@@ -21,7 +21,7 @@ The published executable is `publish\LlamaMCP.exe`. Publish-adjacent outputs (`p
 
 ## Test suite
 
-xUnit 2.9.3 + Microsoft.NET.Test.Sdk 17.14.1 (test-only); the app itself keeps zero third-party runtime dependencies (BCL only — see `DESIGN.md`). Live tests live in `LiveServerTests.cs`. Tests split by `[Trait("Category", ...)]`:
+xUnit 2.9.3 + Microsoft.NET.Test.Sdk 17.14.1 (test-only); the app itself keeps zero third-party runtime dependencies (BCL only — see `DESIGN.md`). Tests split by concern: `ProtocolSurfaceTests.cs` (JSON-RPC/MCP protocol surface), `JobLifecycleTests.cs` (start/result/cancel async contract + /slots telemetry), `LiveServerTests.cs` (against a real backend). Tests split by `[Trait("Category", ...)]`:
 
 - **Unit** (offline, deterministic — no backend needed):
 
@@ -53,8 +53,9 @@ Live-backend constraints (see `DESIGN.md` § Testing strategy): keep Live payloa
 | `SlotsTracker.cs` | Works out which `/slots` entry serves the current completion (single-slot fast path; multi-slot T0 diffing + `id_task` latching) and computes elapsed time / tokens-per-second telemetry. |
 | `ProgressLogger.cs` | Appends timestamped progress lines to the configured `LogPath`. |
 | `LlamaMCP.Tests\` | xUnit suite; `[Trait("Category", "Unit")]` offline vs `[Trait("Category", "Live")]` against a real backend. |
-| `LlamaMCP.Tests\E2EProtocolTests.cs` | Offline in-process E2E tests that drive the real `McpServer` over a mocked transport. |
-| `LlamaMCP.Tests\TestSupport.cs` | Test helpers: protocol line parsing, wait-for-poll, gated/streaming stubs, `SlotActivityWatcher`. |
+| `LlamaMCP.Tests\ProtocolSurfaceTests.cs` | Offline JSON-RPC/MCP protocol-surface tests: handshake, `tools/list` shapes, transport-level error codes. |
+| `LlamaMCP.Tests\JobLifecycleTests.cs` | Offline start/result/cancel job-lifecycle E2E tests, including /slots progress telemetry, driving the real `McpServer` over a mocked transport. |
+| `LlamaMCP.Tests\TestSupport.cs` | Shared test helpers: protocol line parsing, wait-for-poll, backend stub builders (streaming/gated SSE, test config), `SlotActivityWatcher`. |
 | `LlamaMCP.Tests\LiveServerTests.cs` | Live tests against a real reachable backend. |
 | `LlamaMCP.Tests\ServerConfigTests.cs` | Config loading/override tests. |
 | `LlamaMCP.Tests\SlotsTrackerTests.cs` | Slot attribution/telemetry tests. |
