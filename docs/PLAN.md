@@ -1,6 +1,6 @@
 # PLAN — LlamaMCP
 
-Status: **Queue empty.** T1 complete: test-suite refactor split `E2EProtocolTests.cs` into `ProtocolSurfaceTests.cs` (protocol surface) + `JobLifecycleTests.cs` (start/result/cancel + telemetry); shared stub builders moved to `TestSupport.cs`. Last green: build + offline 86/86 (0.16.0). The Status line is a working snapshot, not a Process gate — update it when the queue state changes.
+Status: **4 open tasks (T2–T5), none picked.** T1 complete: test-suite refactor split `E2EProtocolTests.cs` into `ProtocolSurfaceTests.cs` (protocol surface) + `JobLifecycleTests.cs` (start/result/cancel + telemetry); shared stub builders moved to `TestSupport.cs`. Last green: build + offline 86/86 (0.16.0). The Status line is a working snapshot, not a Process gate — update it when the queue state changes.
 - Offline (default, no backend needed): `dotnet test LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category!=Live"`
 - Live (needs reachable llama-server): `dotnet test LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category=Live"` — takes ~3.5 min; the backend is slow to answer, **not hung** when it looks idle.
 
@@ -32,6 +32,10 @@ Re-read checkpoints for this section live in `.roo\rules\plan.md` (task start, p
 ## Tasks
 
 - [x] **[T1] Test-suite refactor: split E2EProtocolTests by concern**
+- [ ] **[T2] Robustness: SSE parser hardening + slot attribution under concurrency**
+- [ ] **[T3] Developer experience: graceful shutdown + config validation**
+- [ ] **[T4] Observability: structured logging and request tracing**
+- [ ] **[T5] Security: input sanitization and resource limits**
 
 ## Details
 
@@ -51,6 +55,38 @@ Audit decision — layout:
 - [x] Shared test fixtures/helpers (`TestConfig`, `NewServer`, stub handlers) move to `TestSupport.cs` or a new support file if they become cross-class; no duplication.
 - [x] Offline suite green with the same test count (no tests lost, renamed, or skipped); `docs/DEVELOPMENT.md` layout table updated.
 
-## Open follow-ups (not blocking)
+### [T2] Robustness: SSE parser hardening + slot attribution under concurrency
 
+Verified against current code: `LlamaClient.StreamChatCompletionAsync` already decodes via `StreamReader` + `ReadLineAsync(token)`, so split UTF-8 and partial lines are handled by the BCL — the original "parser hardening" premise is wrong. What is genuinely missing: no `MaxResponseContentBufferSize` on the shared `HttpClient` (unbounded memory on a hostile/runaway backend stream), and `EnsureSuccessStatusCode` throws a raw exception instead of surfacing the backend's error body. Slot attribution under `MaxJobs > 1` is a documented accepted baseline (DESIGN.md § Telemetry) — revisit only when concurrent jobs become a supported workflow, not speculatively.
+
+- [ ] Decide in DESIGN.md whether a response-size bound belongs here or with the input-limits work; record the decision in place.
+- [ ] Cap the backend response stream in `LlamaClient` (buffer bound + explicit abort past the cap, surfaced as a failed job with clear error text).
+- [ ] Surface backend error bodies (non-success status) in the job's failure text instead of a bare status code.
+- [ ] Unit tests: oversized backend stream aborts; error body propagation.
+
+### [T3] Developer experience: graceful shutdown + config validation
+
+Verified against current code: `Program.cs` drains in-flight handlers on EOF, but there is no operator-facing shutdown path (no SIGINT/SIGTERM handling beyond process exit), and `ServerConfig`'s constructor silently clamps `WaitTimeoutSeconds`/`MaxJobs` below 1 (DESIGN.md records clamping as the convention — a spec change, so record the rationale in DESIGN.md, not by improvising).
+
+- [ ] Decide the shutdown contract (drain vs cancel in-flight jobs on signal; timeout behavior) and record it in DESIGN.md.
+- [ ] Implement the chosen shutdown path in `Program.cs` (signal handling, bounded drain, clean exit code).
+- [ ] Decide clamp-vs-reject for invalid config values; if the contract changes, update DESIGN.md and `ServerConfig`.
+- [ ] Tests: shutdown behavior; config edge cases.
+- [ ] Docs: README (shutdown behavior, config constraints).
+
+### [T4] Observability: structured logging and request tracing
+
+Current feedback surface is deliberate (DESIGN.md § Progress & feedback reporting): `status.log` progress lines + stderr banner only. JSON-RPC request ids are not correlated with job ids anywhere in the log surface. Note the zero-dependency constraint (DESIGN.md § Dependencies) — any structured logger must stay BCL-only.
+
+- [ ] Decide whether request-id↔job-id correlation earns its complexity for the stdio client model; record in DESIGN.md.
+- [ ] If adopted: add correlation at the `McpServer` dispatch seam (BCL-only logging), keeping the stdio-hygiene rule (stderr only).
+- [ ] Docs: log format in DEVELOPMENT.md; rationale in DESIGN.md.
+
+### [T5] Security: input sanitization and resource limits
+
+Threat model reality check: the client is a trusted local coding agent over stdio; the untrusted edge is the *backend* response (T2 covers it). `McpServer.HandleLineAsync` parses each line unbounded, and `start` accepts unbounded `prompt`/`context` strings — a bound is cheap and total, but rate limiting a single local client earns little.
+
+- [ ] Decide the actual threat model in DESIGN.md (trusted local client vs hostile input); scope the task accordingly.
+- [ ] If bounds are adopted: cap request line size and `prompt`/`context` length with standard JSON-RPC error codes; tests for rejection.
+- [ ] Docs: security model in DESIGN.md.
 
