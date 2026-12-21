@@ -100,9 +100,9 @@ Point `command` at the absolute path to your clone's exe — the MCP client laun
 2. Call `result` with that `job_id`:
    - `wait: false` (default) returns an instant snapshot of the current state.
    - `wait: true` blocks until the job completes, is cancelled, or `WaitTimeoutSeconds` elapses.
-3. Call `cancel` (no arguments) to abort the in-flight generation; any waiting `result(wait=true)` unblocks immediately.
+3. Call `cancel` to abort: with `job_id` cancels that one job; with no arguments cancels every in-flight job (the one-call escape hatch). Any waiting `result(wait=true)` unblocks immediately; repeat cancels are idempotent successes.
 
-Admission is count-based: at most **`MaxJobs`** generations (config setting, default 1) may be in flight at once; a `start` at capacity is rejected with an `isError` busy message naming the configured max and the in-flight `job_id`(s). Finished jobs stay lookup-able for the server's lifetime, so `result` can be re-checked after completion.
+Admission is count-based: at most **`MaxJobs`** generations (config setting, default 1) may be in flight at once; a `start` at capacity is rejected with an `isError` busy message naming the configured max and the in-flight `job_id`(s). Settled jobs stay lookup-able for the **64 most recent** — older ones are pruned as new jobs are admitted, and a pruned `job_id` then looks up as unknown exactly like a never-issued one.
 
 ### `start`
 
@@ -128,7 +128,7 @@ Reports on a job started with `start`. Every payload is JSON text carrying `stat
 
 ### `cancel`
 
-Takes **no arguments**. Cancels the in-flight generation through its cancellation token (with `MaxJobs` > 1, the most recently started one) and returns `{"status": "cancelled", "job_id": "..."}`; a waiting `result(wait=true)` unblocks immediately. With no generation in flight, responds with an `isError` message (*"No generation is currently in flight to cancel."*).
+Cancels through each job's cancellation token: with `job_id` cancels that one job (unknown id → `isError`, mirroring `result`); with no arguments cancels every in-flight job. Returns `{"status": "cancelled", "job_ids": [...]}`; any waiting `result(wait=true)` unblocks immediately, and a repeat cancel of an already-settled job is an idempotent success. With nothing in flight, responds with an `isError` message (*"No generation is currently in flight to cancel."*).
 
 ## Development
 

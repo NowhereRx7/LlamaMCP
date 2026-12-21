@@ -41,13 +41,21 @@ Live-backend constraints (see `DESIGN.md` § Testing strategy): keep Live payloa
 
 | File | Role |
 |---|---|
-| `Program.cs` | Entry point: wires config, logger, HTTP, stdio loop. |
+| `Program.cs` | Entry point: wires config, logger, HTTP, concurrent stdio loop (each request line is dispatched as its own task; EOF drains in-flight handlers). |
 | `ServerConfig.cs` | JSON-file configuration (`appsettings.json` + CLI override) with generic llama-server defaults. |
 | `appsettings.json` | Shipped default settings; copied next to the published exe. |
-| `McpServer.cs` | JSON-RPC/MCP protocol handler and all HTTP interaction. |
+| `LlamaClient.cs` | Every HTTP interaction with the backend: health pre-check (`GET /health`), `/slots` snapshot + polling `GET`, and the streaming SSE `POST /v1/chat/completions`. One shared instance serves all jobs (HttpClient is thread-safe); the injected handler makes it mockable in tests. |
+| `McpServer.cs` | JSON-RPC/MCP protocol handling: JSON-RPC plumbing, MCP method dispatch, the `start`/`result`/`cancel` tool schemas and argument handling. Delegates job state to `GenerationJob`/`JobRegistry`. |
+| `GenerationJob.cs` | One background generation: owns its cancellation token, stopwatch, and `/slots` poller; streams the completion and records its terminal status. |
+| `JobRegistry.cs` | The id→job map: count-based admission (`MaxJobs`), cancel targeting, and settled-job retention (fixed cap, pruned at admission — see `DESIGN.md`). |
 | `SlotsTracker.cs` | Works out which `/slots` entry serves the current completion (single-slot fast path; multi-slot T0 diffing + `id_task` latching) and computes elapsed time / tokens-per-second telemetry. |
 | `ProgressLogger.cs` | Appends timestamped progress lines to the configured `LogPath`. |
 | `LlamaMCP.Tests\` | xUnit suite; `[Trait("Category", "Unit")]` offline vs `[Trait("Category", "Live")]` against a real backend. |
+| `LlamaMCP.Tests\E2EProtocolTests.cs` | Offline in-process E2E tests that drive the real `McpServer` over a mocked transport. |
+| `LlamaMCP.Tests\TestSupport.cs` | Test helpers: protocol line parsing, wait-for-poll, gated/streaming stubs, `SlotActivityWatcher`. |
+| `LlamaMCP.Tests\LiveServerTests.cs` | Live tests against a real reachable backend. |
+| `LlamaMCP.Tests\ServerConfigTests.cs` | Config loading/override tests. |
+| `LlamaMCP.Tests\SlotsTrackerTests.cs` | Slot attribution/telemetry tests. |
 
 ## Protocol details
 

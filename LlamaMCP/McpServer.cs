@@ -4,16 +4,17 @@ using System.Text.Json.Nodes;
 namespace LlamaMCP;
 
 /// <summary>
-/// MCP stdio JSON-RPC 2.0 protocol handler: method/tool dispatch, the job
-/// map, and the stdout gate.
+/// MCP stdio JSON-RPC 2.0 protocol handler: method/tool dispatch and the
+/// stdout gate.
 ///
 /// Kept deliberately separate from Program.cs and driven through an injected
 /// HttpMessageHandler (flowing into <see cref="LlamaClient"/>) so unit tests
 /// can mock every HTTP interaction (health pre-check, /slots polling, SSE
 /// completion stream) without real network access. Each generation is a
-/// self-contained <see cref="GenerationJob"/>. All writes to stdout pass
-/// through a SemaphoreSlim so concurrent progress notifications can never
-/// interleave with JSON-RPC responses.
+/// self-contained <see cref="GenerationJob"/> held in a <see cref="JobRegistry"/>,
+/// which owns the id→job map, the admission check, and the cancel targeting.
+/// All writes to stdout pass through a SemaphoreSlim so concurrent progress
+/// notifications can never interleave with JSON-RPC responses.
 /// </summary>
 public sealed class McpServer : IDisposable
 {
@@ -40,7 +41,7 @@ public sealed class McpServer : IDisposable
     /// </summary>
     public const string BusyMessageFormat = "At capacity: {0} generation(s) already in flight (max {1}); in-flight job_id(s): {2}. Wait for one to finish or cancel it before starting another.";
 
-    /// <summary>Tool error text when <c>cancel</c> is called while no generation is in flight.</summary>
+    /// <summary>Tool error text when <c>cancel</c> is called with nothing non-terminal to cancel.</summary>
     public const string NoInFlightMessage = "No generation is currently in flight to cancel.";
 
     private static readonly TimeSpan DefaultSlotsPollInterval = TimeSpan.FromSeconds(3);
@@ -53,15 +54,12 @@ public sealed class McpServer : IDisposable
     private readonly SemaphoreSlim _stdoutGate = new(1, 1);
     private bool _disposed;
 
-    // --- start-tool job state --------------------------------------------------
-    // Admission is count-based: at most ServerConfig.MaxJobs non-terminal jobs at
-    // once (default 1 preserves the original single-in-flight behavior). Finished
-    // jobs stay in _jobs so the result/cancel tools can look them up (pruning is T15).
-    private readonly object _jobsGate = new();
-    private readonly Dictionary<string, GenerationJob> _jobs = new();
-    // Tracks the most recently started job for the cancel tool; with MaxJobs > 1 this
-    // is not a complete in-flight set (T15 gives cancel proper multi-job semantics).
-    private GenerationJob? _runningJob;
+    // --- job registry ------------------------------------------------------------
+    // The id→job map, the count-based admission check (at most ServerConfig.MaxJobs
+    // non-terminal jobs at once; default 1 preserves the original single-in-flight
+    // behavior), and the cancel targeting all live in JobRegistry — McpServer only
+    // delegates to it.
+    private readonly JobRegistry _registry;
 
     /// <summary>
     /// Interval between background GET /slots polls. Tests may shorten it; values
@@ -80,6 +78,7 @@ public sealed class McpServer : IDisposable
         _config = config;
         _progress = progress;
         _client = new LlamaClient(config, httpHandler);
+        _registry = new JobRegistry(config.MaxJobs);
         _stdout = stdout ?? Console.Out;
     }
 
@@ -233,11 +232,18 @@ public sealed class McpServer : IDisposable
     private static JsonObject CancelTool() => new()
     {
         ["name"] = CancelToolName,
-        ["description"] = "Cancel the currently running generation. A waiting result(wait=true) call unblocks immediately.",
+        ["description"] = "Cancel a running generation, or every in-flight generation when job_id is omitted. A waiting result(wait=true) call unblocks immediately.",
         ["inputSchema"] = new JsonObject
         {
             ["type"] = "object",
-            ["properties"] = new JsonObject()
+            ["properties"] = new JsonObject
+            {
+                ["job_id"] = new JsonObject
+                {
+                    ["type"] = "string",
+                    ["description"] = "The job id to cancel; omit to cancel every in-flight job."
+                }
+            }
         }
     };
 
@@ -275,7 +281,7 @@ public sealed class McpServer : IDisposable
 
         if (string.Equals(name, CancelToolName, StringComparison.Ordinal))
         {
-            await HandleCancelAsync(id).ConfigureAwait(false);
+            await HandleCancelAsync(id, p).ConfigureAwait(false);
             return;
         }
 
@@ -285,9 +291,9 @@ public sealed class McpServer : IDisposable
     }
 
     /// <summary>
-    /// Handles a <c>start</c> tool call: validates the prompt, enforces the capacity
-    /// guard (<see cref="ServerConfig.MaxJobs"/> non-terminal jobs), runs the health
-    /// pre-check, then answers immediately with
+    /// Handles a <c>start</c> tool call: validates the prompt, admits the job through
+    /// the registry's capacity guard (<see cref="ServerConfig.MaxJobs"/> non-terminal
+    /// jobs), runs the health pre-check, then answers immediately with
     /// <c>{status: "started", job_id, next_action}</c> while the generation runs as a
     /// background task. The outcome is recorded on the job and read back through the
     /// <c>result</c> tool (the <see cref="GetJobStatus"/>/<see cref="GetJobOutput"/>
@@ -302,30 +308,21 @@ public sealed class McpServer : IDisposable
             return;
         }
 
-        // Capacity guard: reject new starts when the configured number of jobs is
-        // already in flight, without touching the backend. Counts non-terminal jobs
-        // (T15 moves this check into JobRegistry on extraction).
-        string? busyMessage = null;
-        lock (_jobsGate)
-        {
-            var inFlight = _jobs.Values.Where(job => !GenerationJob.IsTerminalStatus(job.Status)).ToList();
-            if (inFlight.Count >= _config.MaxJobs)
-            {
-                var ids = string.Join(", ", inFlight.Select(job => job.Id));
-                busyMessage = string.Format(BusyMessageFormat, inFlight.Count, _config.MaxJobs, ids);
-            }
-        }
-
+        // Atomic admission: the registry rejects the start when the configured number
+        // of jobs is already in flight, without touching the backend.
+        var job = new GenerationJob(Guid.NewGuid().ToString("N"), _client, _progress, node => WriteAsync(node), () => SlotsPollInterval);
+        var busyMessage = _registry.Register(job);
         if (busyMessage is not null)
         {
             await WriteAsync(ToolResult(id, busyMessage, isError: true)).ConfigureAwait(false);
             return;
         }
 
-        // Fast health pre-check (~3s timeout); no job is created when the backend is down.
+        // Fast health pre-check (~3s timeout); the admitted slot is released when the backend is down.
         var healthError = await _client.CheckHealthAsync().ConfigureAwait(false);
         if (healthError is not null)
         {
+            _registry.Release(job.Id);
             await WriteAsync(ToolResult(id, healthError, isError: true)).ConfigureAwait(false);
             return;
         }
@@ -338,17 +335,10 @@ public sealed class McpServer : IDisposable
         var progressToken = (p?["_meta"] as JsonObject)?["progressToken"]
             ?? (p?["arguments"] as JsonObject)?["_meta"]?["progressToken"];
 
-        var job = new GenerationJob(Guid.NewGuid().ToString("N"), _client, _progress, node => WriteAsync(node), () => SlotsPollInterval);
-        // Build the generation task *before* registering the job and assign it inside
-        // the same lock, so a result lookup can never observe a registered job
-        // without its task.
-        var generationTask = Task.Run(() => RunJobAsync(job, prompt!, context, enableThinking, maxTokens, progressToken));
-        lock (_jobsGate)
-        {
-            job.GenerationTask = generationTask;
-            _jobs[job.Id] = job;
-            _runningJob = job;
-        }
+        // The generation task is attached after admission; a result lookup treats a
+        // not-yet-attached task as settled (null-safe), and the id is only handed to
+        // the client with the started response.
+        job.GenerationTask = Task.Run(() => RunJobAsync(job, prompt!, context, enableThinking, maxTokens, progressToken));
 
         var payload = new JsonObject
         {
@@ -376,14 +366,7 @@ public sealed class McpServer : IDisposable
             return;
         }
 
-        GenerationJob? job;
-        lock (_jobsGate)
-        {
-            if (!_jobs.TryGetValue(jobId, out job))
-            {
-                job = null;
-            }
-        }
+        var job = _registry.Find(jobId);
 
         if (job is null)
         {
@@ -424,85 +407,70 @@ public sealed class McpServer : IDisposable
     }
 
     /// <summary>
-    /// Handles a <c>cancel</c> tool call (zero arguments): fires the in-flight job's
-    /// per-job <see cref="CancellationTokenSource"/>, publishes the terminal
-    /// "cancelled" state (plus the frozen elapsed time) so a waiting
-    /// <c>result(wait=true)</c> unblocks immediately, and echoes the cancelled job
-    /// id. With no generation in flight, responds with
-    /// <see cref="NoInFlightMessage"/>. A second cancel while the cancellation is
-    /// still settling is an idempotent success.
+    /// Handles a <c>cancel</c> tool call: with an optional <c>job_id</c> argument,
+    /// cancels that job (unknown id → error, mirroring <c>result</c>); omitted →
+    /// cancels ALL non-terminal jobs. Each cancel publishes the terminal "cancelled"
+    /// state (plus the frozen elapsed time) before firing the job's per-job
+    /// <see cref="CancellationTokenSource"/>, so a waiting <c>result(wait=true)</c>
+    /// unblocks immediately. Responds with <see cref="NoInFlightMessage"/> only when
+    /// nothing was non-terminal to cancel (cancel-all with an empty in-flight set);
+    /// a repeated <c>cancel(job_id)</c> while the cancellation is still settling is
+    /// an idempotent success.
     /// </summary>
-    private async Task HandleCancelAsync(JsonNode? id)
+    private async Task HandleCancelAsync(JsonNode? id, JsonObject? p)
     {
-        GenerationJob? job;
-        lock (_jobsGate)
+        var jobId = p?["arguments"]?["job_id"]?.GetValue<string>();
+        List<GenerationJob> cancelled;
+        if (!string.IsNullOrWhiteSpace(jobId))
         {
-            job = _runningJob;
-            // Publish the terminal state before signalling cancellation, so a
-            // concurrent result(wait=true/…) snapshot observes "cancelled" even
-            // if the transport ignores the token and the generation task lags.
-            job?.PublishCancelledIfRunning();
+            var job = _registry.TryCancel(jobId);
+            if (job is null)
+            {
+                await WriteAsync(ToolResult(id, $"Unknown job_id: {jobId}", isError: true)).ConfigureAwait(false);
+                return;
+            }
+
+            cancelled = new List<GenerationJob> { job };
+        }
+        else
+        {
+            cancelled = _registry.CancelAllNonTerminal();
         }
 
-        if (job is null)
+        if (cancelled.Count == 0)
         {
             await WriteAsync(ToolResult(id, NoInFlightMessage, isError: true)).ConfigureAwait(false);
             return;
         }
 
-        // Cancel outside the lock: registered callbacks may re-enter server state.
-        job.CancelCts.Cancel();
-
         var payload = new JsonObject
         {
             ["status"] = "cancelled",
-            ["job_id"] = job.Id
+            ["job_ids"] = new JsonArray(cancelled.Select(job => (JsonNode)JsonValue.Create(job.Id)).ToArray())
         };
         await WriteAsync(ToolResult(id, payload.ToJsonString(), isError: false)).ConfigureAwait(false);
     }
 
     /// <summary>
-    /// Runs a started job's generation in the background and retires it from the
-    /// cancel-tool slot once it settles, so a follow-up start is immediately
-    /// possible. The terminal state (plus any error text) is recorded on the job
-    /// itself; clearing <c>_runningJob</c> stays here because the job map is
-    /// server state.
+    /// Runs a started job's generation in the background. The terminal state
+    /// (plus any error text) is recorded on the job itself.
     /// </summary>
     private async Task RunJobAsync(GenerationJob job, string prompt, string context, bool enableThinking, int maxTokens, JsonNode? progressToken)
     {
         await job.RunAsync(prompt, context, enableThinking, maxTokens, progressToken).ConfigureAwait(false);
-        lock (_jobsGate)
-        {
-            if (ReferenceEquals(_runningJob, job))
-            {
-                _runningJob = null;
-            }
-        }
     }
 
     /// <summary>
     /// Test seam: the current status of a job started via <c>start</c> — "running",
     /// "completed", "failed", or "cancelled" — or null when the id is unknown.
     /// </summary>
-    internal string? GetJobStatus(string jobId)
-    {
-        lock (_jobsGate)
-        {
-            return _jobs.TryGetValue(jobId, out var job) ? job.Status : null;
-        }
-    }
+    internal string? GetJobStatus(string jobId) => _registry.Find(jobId)?.Status;
 
     /// <summary>
     /// Test seam: the completion text of a finished job, or null while
     /// running/unknown/failed.
     /// </summary>
-    internal string? GetJobOutput(string jobId)
-    {
-        lock (_jobsGate)
-        {
-            return _jobs.TryGetValue(jobId, out var job) ? job.Output : null;
-        }
-    }
+    internal string? GetJobOutput(string jobId) => _registry.Find(jobId)?.Output;
 
     private async Task WriteAsync(JsonNode message) => await WriteAsync(message.ToJsonString()).ConfigureAwait(false);
 

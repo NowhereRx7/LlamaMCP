@@ -8,8 +8,9 @@ namespace LlamaMCP;
 /// it owns its id, status ("running" → "completed"/"failed"/"cancelled"),
 /// output/error, per-job <see cref="CancelCts"/>, its own <see cref="SlotsTracker"/>
 /// + T0 snapshot, its /slots poll loop, its stopwatch/elapsed seconds, its SSE
-/// completion call, and its result-snapshot payload. <see cref="McpServer"/>
-/// keeps only protocol dispatch, the job map, and the stdout gate.
+/// completion call, and its result-snapshot payload. <see cref="JobRegistry"/>
+/// holds the id→job map; <see cref="McpServer"/> keeps only protocol dispatch
+/// and the stdout gate.
 /// </summary>
 internal sealed class GenerationJob
 {
@@ -46,9 +47,8 @@ internal sealed class GenerationJob
     public string? Error { get { lock (_gate) { return _error; } } }
 
     /// <summary>
-    /// The background generation task. Assigned before the job is registered in
-    /// McpServer's job map, so a result lookup can never observe a job without
-    /// its task.
+    /// The background generation task, attached once the job is admitted. A result
+    /// lookup treats a not-yet-attached task as settled (null-safe).
     /// </summary>
     public Task? GenerationTask { get; set; }
 
@@ -67,9 +67,9 @@ internal sealed class GenerationJob
     /// <summary>
     /// Runs this job's generation: takes the T0 slot snapshot, starts the
     /// background /slots poller and stopwatch, streams the completion, and
-    /// records the terminal state (plus any error text). Retiring the job from
-    /// the server's in-flight slot is the caller's responsibility (McpServer's
-    /// job wrapper), because the job map is server state.
+    /// records the terminal state (plus any error text). The registry prunes
+    /// settled jobs lazily at admission time (start order), so the job needs
+    /// no settlement callback.
     /// </summary>
     internal async Task RunAsync(string prompt, string context, bool enableThinking, int maxTokens, JsonNode? progressToken)
     {

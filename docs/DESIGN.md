@@ -25,11 +25,9 @@ Documentation map:
 
 ## Cancellation & job lifecycle
 
-Open questions, each recorded here when decided:
-
-- **Cancel scoping:** by `job_id` vs cancel-all-non-terminal vs both (optional argument) — undecided.
-- **Retention:** completed jobs stay lookup-able forever today, so the job map grows unbounded; cap vs TTL — undecided.
-- **Dispatch model:** the stdio loop is sequential, so a blocking `result(wait=true)` stalls `cancel`/`start` behind it; each `tools/call` should be dispatched as its own task (stdout writes are already gated).
+- **Cancel scoping — both, via an optional argument (T15, 0.14.0):** `cancel` accepts an optional `job_id`: present → cancels that job (unknown id → `isError`, mirroring `result`); omitted → cancels every non-terminal job. `NoInFlightMessage` (`isError`) only when nothing was non-terminal; a repeated `cancel(job_id)` of a settled job is an idempotent success. Targeted cancel became necessary once concurrent jobs (`MaxJobs` > 1) made "the in-flight job" ambiguous; cancel-all remains the one-call escape hatch. The cancel response carries a `job_ids` array (the cancelled ids), not a singular `job_id`.
+- **Retention — fixed cap, pruned lazily at admission (T15, 0.14.0):** the job map keeps at most `JobRegistry.RetainedTerminalJobs` (64) settled jobs lookup-able; when an admission finds the terminal count past the cap, the oldest by start order are pruned — a pruned id looks up as `Unknown job_id`, exactly like a never-issued one. Cap over TTL: a deterministic memory bound with no timer, clock, or background task, and pruning hooks the only point the map grows (`Register`). Start-order eviction approximates settle order (the difference is bounded by in-flight concurrency) — immaterial for a retention window whose purpose is keeping recent jobs queryable. Waiters hold direct job references, so pruning never affects an in-flight `result(wait=true)`.
+- **Dispatch model — concurrent (T15, 0.14.0):** the stdio loop (`Program.cs`) dispatches each request line as its own task, so a blocking `result(wait=true)` never stalls `cancel`/`start` behind it. JSON-RPC responses correlate by id and stdout writes are gated inside `McpServer`, so response order is intentionally not guaranteed. On EOF the loop drains the in-flight handlers before exiting.
 
 ## Progress & feedback reporting
 
@@ -68,5 +66,5 @@ Open questions, each recorded here when decided:
 
 ## Project structure & documentation layout
 
-- Nested solution layout (`LlamaMCP\` app, `LlamaMCP.Tests\` tests); new classes go in new files per convention. Protocol plumbing, tool schemas, and dispatch are separable concerns — `McpServer.cs` currently mixes them and is a known decomposition candidate.
+- **Project structure & documentation layout:** nested solution layout (`LlamaMCP\` app, `LlamaMCP.Tests\` tests); new classes go in new files per convention. The protocol-plumbing concern was split out of `McpServer.cs` in 0.14.0 (T15): `McpServer.cs` keeps JSON-RPC/MCP dispatch and tool handling, while `LlamaClient.cs` owns every HTTP interaction (health gate, `/slots` GETs, SSE streaming) and `GenerationJob.cs` + `JobRegistry.cs` own job state and lifecycle. Decomposition is incremental — keep new classes in new files.
 - Documentation layout: `README.md` stays at the repo root (git hosts render it; it is the user entry point); contributor and design docs live in `docs/` (including the temporary `docs/PLAN.md` working queue — folded into History and pruned, never an archive).

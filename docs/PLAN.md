@@ -1,6 +1,6 @@
 # PLAN — LlamaMCP
 
-Status: **3 open tasks (T15–T17):** job registry, `McpServer.cs` decomposition, docs sync + final validation. Last green: build + offline 83/83 (0.13.0); Live 3/3 last verified at 0.12.0.
+Status: **2 open tasks (T16–T17):** `McpServer.cs` decomposition, docs sync + final validation. Last green: build + offline 86/86 (0.14.0); Live 3/3 last verified at 0.12.0.
 - Offline (default, no backend needed): `dotnet test LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category!=Live"`
 - Live (needs reachable llama-server): `dotnet test LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category=Live"` — takes ~3.5 min; the backend is slow to answer, **not hung** when it looks idle.
 
@@ -36,7 +36,7 @@ Re-read checkpoints for this section live in `.cline\rules\plan.md` (task start,
 - [x] **[T12] Async-feedback audit + legacy tool path**
 - [x] **[T13] Multiple concurrent jobs (`MaxJobs`)**
 - [x] **[T14] Self-contained `GenerationJob` + `LlamaClient`**
-- [-] **[T15] Job registry: cancel semantics, concurrent dispatch, retention**
+- [x] **[T15] Job registry: cancel semantics, concurrent dispatch, retention**
 - [ ] **[T16] `McpServer.cs` decomposition**
 - [ ] **[T17] Docs sync + final validation**
 
@@ -70,11 +70,11 @@ Requirement: one job owns ALL of its llama-server communications, monitoring, st
 - [x] No behavior change at default config; existing offline tests stay green. — Build clean; offline 83/83, no test edits.
 
 ### [T15] Job registry: cancel semantics, concurrent dispatch, retention
-- [ ] New file `JobRegistry.cs`: id→job map; move job lifecycle + T13's admission check into it so `McpServer` delegates (no behavior change).
-- [ ] `cancel` gains an optional `job_id` argument (schema + `HandleCancelAsync`): present → cancel that job (unknown id → error, mirroring `result`); omitted → cancel ALL non-terminal jobs (user decision); `NoInFlightMessage` only when nothing is non-terminal. `result` unchanged (already per-id).
-- [ ] Concurrent dispatch: `Program.cs`'s sequential `HandleLineAsync` loop blocks everything during `result(wait=true)` — cancel/start can't be served while a client blocks. Dispatch each `tools/call` as its own task (stdout already gated by `_stdoutGate`). This is the "runtime not fully refactored for async" item.
-- [ ] Completed-job retention: `_jobs` grows unbounded; add simple pruning of terminal jobs (cap or TTL — record the choice in `docs/DESIGN.md` § Cancellation & job lifecycle).
-- [ ] E2E tests: `cancel(job_id)` hits one job; `cancel()` cancels all; `wait=true` unblocks when cancel arrives via a concurrent request. (MaxJobs admission E2E lives in T13.)
+- [x] New file `JobRegistry.cs`: id→job map; move job lifecycle + T13's admission check into it so `McpServer` delegates (no behavior change).
+- [x] `cancel` gains an optional `job_id` argument (schema + `HandleCancelAsync`): present → cancel that job (unknown id → error, mirroring `result`); omitted → cancel ALL non-terminal jobs (user decision); `NoInFlightMessage` only when nothing is non-terminal. `result` unchanged (already per-id).
+- [x] Concurrent dispatch: `Program.cs`'s sequential `HandleLineAsync` loop blocks everything during `result(wait=true)` — cancel/start can't be served while a client blocks. Dispatch each `tools/call` as its own task (stdout already gated by `_stdoutGate`). This is the "runtime not fully refactored for async" item.
+- [x] Completed-job retention: `_jobs` grows unbounded; add simple pruning of terminal jobs (cap or TTL — record the choice in `docs/DESIGN.md` § Cancellation & job lifecycle). — Done: fixed cap (64, `JobRegistry.RetainedTerminalJobs`), pruned lazily at admission in start order; rationale recorded in `docs/DESIGN.md`.
+- [x] E2E tests: `cancel(job_id)` hits one job; `cancel()` cancels all; `wait=true` unblocks when cancel arrives via a concurrent request; retention prunes the oldest settled jobs past the cap. (MaxJobs admission E2E lives in T13.)
 
 ### [T16] `McpServer.cs` decomposition
 - [ ] After T11–T15, `McpServer.cs` (~960 lines) still mixes protocol plumbing, tool schemas, and dispatch. Extract: JSON-RPC envelopes (`Response`/`ErrorResponse`/`CloneId`/`ToolResult`, `WriteAsync` gate) and tool inputSchema builders (`StartTool`/`ResultTool`/`CancelTool`) into new files (e.g., `JsonRpc.cs`, `ToolSchemas.cs`).

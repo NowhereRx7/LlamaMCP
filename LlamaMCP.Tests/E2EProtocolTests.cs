@@ -85,11 +85,11 @@ public sealed class E2EProtocolTests
         Assert.Equal("job_id", Assert.Single(resultSchema["required"]!.AsArray())!.GetValue<string>());
         Assert.True(resultSchema["properties"]!.AsObject().ContainsKey("wait"));
 
-        // cancel: takes no arguments.
+        // cancel: job_id is optional (omitted → cancel every in-flight job).
         var cancel = tools.Select(t => t!.AsObject()).Single(t => t["name"]!.GetValue<string>() == McpServer.CancelToolName);
         var cancelSchema = cancel["inputSchema"]!.AsObject();
         Assert.True(!cancelSchema.ContainsKey("required") || cancelSchema["required"]!.AsArray().Count == 0);
-        Assert.Empty(cancelSchema["properties"]!.AsObject());
+        Assert.True(cancelSchema["properties"]!.AsObject().ContainsKey("job_id"));
     }
 
     [Fact]
@@ -730,25 +730,36 @@ public sealed class E2EProtocolTests
         await Task.Delay(250);
         Assert.False(waitCall.IsCompleted, "result(wait=true) responded before cancel().");
 
-        // cancel() answers with the cancelled job id and unblocks the waiting result.
+        // cancel() answers with the cancelled job ids and unblocks the waiting result.
         await server.HandleLineAsync(TestSupport.MakeToolsCall(3, new JsonObject(), toolName: McpServer.CancelToolName));
-        var cancelLine = Assert.Single(TestSupport.ParseLines(stdout).Skip(1));
+        await waitCall; // the cancel signal unblocks the waiting result
+
+        // Responses are identified by their JSON-RPC request id, not write order:
+        // the cancel-driven unblock races the cancel response write.
+        var lines = TestSupport.ParseLines(stdout);
+        var cancelLine = Assert.Single(lines, l => l["id"]?.GetValue<int>() == 3);
         Assert.False(cancelLine["result"]!.AsObject()["isError"]!.GetValue<bool>());
         var cancelPayload = ResultPayload(cancelLine);
         Assert.Equal("cancelled", cancelPayload["status"]!.GetValue<string>());
-        Assert.Equal(jobId, cancelPayload["job_id"]!.GetValue<string>());
+        Assert.Equal(new[] { jobId }, cancelPayload["job_ids"]!.AsArray().Select(n => n!.GetValue<string>()));
 
-        // The waiting result call completes promptly thanks to the cancel signal.
-        await waitCall;
-        var settledPayload = ResultPayload(Assert.Single(TestSupport.ParseLines(stdout).Skip(2)));
+        // The waiting result call completed promptly thanks to the cancel signal.
+        var settledPayload = ResultPayload(Assert.Single(lines, l => l["id"]?.GetValue<int>() == 2));
         Assert.Equal("cancelled", settledPayload["status"]!.GetValue<string>());
         Assert.Matches(TelemetryPattern, settledPayload["telemetry"]!.GetValue<string>());
 
-        // A second cancel while the cancellation is still settling is an idempotent success.
+        // A second cancel() with nothing non-terminal left reports NoInFlightMessage;
+        // a targeted cancel(job_id) of the settled job stays an idempotent success.
         await server.HandleLineAsync(TestSupport.MakeToolsCall(4, new JsonObject(), toolName: McpServer.CancelToolName));
-        var secondCancelPayload = ResultPayload(Assert.Single(TestSupport.ParseLines(stdout).Skip(3)));
-        Assert.Equal("cancelled", secondCancelPayload["status"]!.GetValue<string>());
-        Assert.Equal(jobId, secondCancelPayload["job_id"]!.GetValue<string>());
+        await server.HandleLineAsync(TestSupport.MakeToolsCall(5, new JsonObject { ["job_id"] = jobId }, toolName: McpServer.CancelToolName));
+        var allLines = TestSupport.ParseLines(stdout);
+        var secondCancel = Assert.Single(allLines, l => l["id"]?.GetValue<int>() == 4);
+        Assert.True(secondCancel["result"]!.AsObject()["isError"]!.GetValue<bool>());
+        Assert.Equal(McpServer.NoInFlightMessage, secondCancel["result"]!.AsObject()["content"]!.AsArray()[0]!.AsObject()["text"]!.GetValue<string>());
+
+        var idempotentPayload = ResultPayload(Assert.Single(allLines, l => l["id"]?.GetValue<int>() == 5));
+        Assert.Equal("cancelled", idempotentPayload["status"]!.GetValue<string>());
+        Assert.Equal(new[] { jobId }, idempotentPayload["job_ids"]!.AsArray().Select(n => n!.GetValue<string>()));
 
         // Clean teardown: release the gate so the background job settles on its own.
         gate.SetResult();
@@ -770,5 +781,138 @@ public sealed class E2EProtocolTests
         Assert.True(result["isError"]!.GetValue<bool>());
         Assert.Equal(McpServer.NoInFlightMessage, result["content"]!.AsArray()[0]!.AsObject()["text"]!.GetValue<string>());
         Assert.Empty(stub.Requests); // cancel never touches the backend
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task Cancel_WithJobId_CancelsOnlyThatJob()
+    {
+        // MaxJobs=2 keeps both gated generations in flight: a targeted cancel(job_id)
+        // must cancel that job only — the other stays running, its waiter stays blocked.
+        var gate = new TaskCompletionSource();
+        var stub = GatedCompletionStub(gate);
+        var progress = new InMemoryProgressLogger();
+        var stdout = new StringWriter();
+        using var server = new McpServer(
+            new ServerConfig("http://localhost:8080", "test-model", "test-status.log", maxJobs: 2),
+            progress, stub, stdout);
+        server.SlotsPollInterval = TimeSpan.FromMilliseconds(25);
+
+        await server.HandleLineAsync(TestSupport.MakeToolsCall(1, new JsonObject { ["prompt"] = "first?" }, toolName: McpServer.StartToolName));
+        await server.HandleLineAsync(TestSupport.MakeToolsCall(2, new JsonObject { ["prompt"] = "second?" }, toolName: McpServer.StartToolName));
+        var started = TestSupport.ParseLines(stdout);
+        var jobIdA = ResultPayload(started[0])["job_id"]!.GetValue<string>();
+        var jobIdB = ResultPayload(started[1])["job_id"]!.GetValue<string>();
+        Assert.NotEqual(jobIdA, jobIdB);
+
+        // A waiter on job B stays blocked while job A is cancelled.
+        var waitCallB = server.HandleLineAsync(TestSupport.MakeToolsCall(3,
+            new JsonObject { ["job_id"] = jobIdB, ["wait"] = true }, toolName: McpServer.ResultToolName));
+        await Task.Delay(250);
+        Assert.False(waitCallB.IsCompleted, "result(wait=true) responded before cancel().");
+
+        // cancel(job_id=A) cancels A only.
+        await server.HandleLineAsync(TestSupport.MakeToolsCall(4,
+            new JsonObject { ["job_id"] = jobIdA }, toolName: McpServer.CancelToolName));
+        var cancelPayload = ResultPayload(Assert.Single(TestSupport.ParseLines(stdout), l => l["id"]?.GetValue<int>() == 4));
+        Assert.Equal("cancelled", cancelPayload["status"]!.GetValue<string>());
+        Assert.Equal(new[] { jobIdA }, cancelPayload["job_ids"]!.AsArray().Select(n => n!.GetValue<string>()));
+
+        // A is terminal; B is still running and its waiter is still blocked.
+        TestSupport.WaitFor(() => server.GetJobStatus(jobIdA) == "cancelled", TimeSpan.FromSeconds(10));
+        Assert.Equal("running", server.GetJobStatus(jobIdB));
+        Assert.False(waitCallB.IsCompleted, "targeted cancel(A) unblocked B's waiter.");
+
+        // Clean teardown: release the gate; B completes on its own, unblocking its waiter.
+        gate.SetResult();
+        await waitCallB;
+        var settled = ResultPayload(Assert.Single(TestSupport.ParseLines(stdout), l => l["id"]?.GetValue<int>() == 3));
+        Assert.Equal("completed", settled["status"]!.GetValue<string>());
+        TestSupport.WaitFor(() => server.GetJobStatus(jobIdA) is "completed" or "cancelled" or "failed", TimeSpan.FromSeconds(10));
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task Cancel_All_CancelsEveryInFlightJob()
+    {
+        // MaxJobs=2: both gated generations are in flight; a cancel() with no job_id
+        // cancels every non-terminal job and names them all in the payload.
+        var gate = new TaskCompletionSource();
+        var stub = GatedCompletionStub(gate);
+        var progress = new InMemoryProgressLogger();
+        var stdout = new StringWriter();
+        using var server = new McpServer(
+            new ServerConfig("http://localhost:8080", "test-model", "test-status.log", maxJobs: 2),
+            progress, stub, stdout);
+        server.SlotsPollInterval = TimeSpan.FromMilliseconds(25);
+
+        await server.HandleLineAsync(TestSupport.MakeToolsCall(1, new JsonObject { ["prompt"] = "first?" }, toolName: McpServer.StartToolName));
+        await server.HandleLineAsync(TestSupport.MakeToolsCall(2, new JsonObject { ["prompt"] = "second?" }, toolName: McpServer.StartToolName));
+        var started = TestSupport.ParseLines(stdout);
+        var jobIds = new[]
+        {
+            ResultPayload(started[0])["job_id"]!.GetValue<string>(),
+            ResultPayload(started[1])["job_id"]!.GetValue<string>()
+        };
+
+        // cancel() cancels both; the payload names both ids (order-independent).
+        await server.HandleLineAsync(TestSupport.MakeToolsCall(3, new JsonObject(), toolName: McpServer.CancelToolName));
+        var cancelPayload = ResultPayload(Assert.Single(TestSupport.ParseLines(stdout), l => l["id"]?.GetValue<int>() == 3));
+        Assert.Equal("cancelled", cancelPayload["status"]!.GetValue<string>());
+        var cancelledIds = cancelPayload["job_ids"]!.AsArray().Select(n => n!.GetValue<string>()).OrderBy(id => id, StringComparer.Ordinal).ToList();
+        Assert.Equal(jobIds.OrderBy(id => id, StringComparer.Ordinal), cancelledIds);
+
+        // Both jobs are terminal; a second cancel() finds nothing non-terminal.
+        TestSupport.WaitFor(() => jobIds.All(id => server.GetJobStatus(id) == "cancelled"), TimeSpan.FromSeconds(10));
+        await server.HandleLineAsync(TestSupport.MakeToolsCall(4, new JsonObject(), toolName: McpServer.CancelToolName));
+        var second = Assert.Single(TestSupport.ParseLines(stdout), l => l["id"]?.GetValue<int>() == 4);
+        Assert.True(second["result"]!.AsObject()["isError"]!.GetValue<bool>());
+        Assert.Equal(McpServer.NoInFlightMessage, second["result"]!.AsObject()["content"]!.AsArray()[0]!.AsObject()["text"]!.GetValue<string>());
+
+        // Clean teardown: release the gate so both background tasks settle on their own.
+        gate.SetResult();
+        TestSupport.WaitFor(() => jobIds.All(id => server.GetJobStatus(id) is "completed" or "cancelled" or "failed"), TimeSpan.FromSeconds(10));
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task Start_BeyondRetentionCap_PrunesOldestSettledJobs()
+    {
+        // Retention (docs/DESIGN.md § Cancellation & job lifecycle): the registry
+        // keeps at most JobRegistry.RetainedTerminalJobs settled jobs lookup-able;
+        // admission prunes the oldest by start order. Default MaxJobs=1 forces
+        // sequential start→settle, so each job settles before the next starts and
+        // the (cap+2)-th admission is the first to find the terminal count over cap.
+        var stub = StreamingStub();
+        var progress = new InMemoryProgressLogger();
+        using var server = NewServer(stub, progress, out var stdout);
+        server.SlotsPollInterval = TimeSpan.FromMilliseconds(25);
+
+        var total = JobRegistry.RetainedTerminalJobs + 2;
+        var jobIds = new List<string>(total);
+        for (var i = 0; i < total; i++)
+        {
+            await server.HandleLineAsync(TestSupport.MakeToolsCall(i + 1, new JsonObject { ["prompt"] = "why?" }, toolName: McpServer.StartToolName));
+            var jobId = ResultPayload(Assert.Single(TestSupport.ParseLines(stdout).Skip(jobIds.Count)))["job_id"]!.GetValue<string>();
+            jobIds.Add(jobId);
+            TestSupport.WaitFor(() => server.GetJobStatus(jobId) == "completed", TimeSpan.FromSeconds(10));
+        }
+
+        // The oldest settled job was pruned: its id now looks up as unknown —
+        // exactly like a never-issued one — for both result and cancel.
+        await server.HandleLineAsync(TestSupport.MakeToolsCall(100, new JsonObject { ["job_id"] = jobIds[0] }, toolName: McpServer.ResultToolName));
+        await server.HandleLineAsync(TestSupport.MakeToolsCall(101, new JsonObject { ["job_id"] = jobIds[0] }, toolName: McpServer.CancelToolName));
+        foreach (var probe in TestSupport.ParseLines(stdout).Skip(total))
+        {
+            var result = probe["result"]!.AsObject();
+            Assert.True(result["isError"]!.GetValue<bool>());
+            Assert.Equal($"Unknown job_id: {jobIds[0]}", result["content"]!.AsArray()[0]!.AsObject()["text"]!.GetValue<string>());
+        }
+
+        // The newest settled job is still lookup-able with its output.
+        await server.HandleLineAsync(TestSupport.MakeToolsCall(102, new JsonObject { ["job_id"] = jobIds[^1] }, toolName: McpServer.ResultToolName));
+        var recent = ResultPayload(Assert.Single(TestSupport.ParseLines(stdout).Skip(total + 2)));
+        Assert.Equal("completed", recent["status"]!.GetValue<string>());
+        Assert.Equal("42 is the answer.", recent["output"]!.GetValue<string>());
     }
 }
