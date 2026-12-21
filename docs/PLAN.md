@@ -82,8 +82,8 @@ Requirement: one job owns ALL of its llama-server communications, monitoring, st
 - [x] No protocol/behavior change; offline suite green. — Build clean; offline 86/86.
 
 ### [T17] Docs sync + final validation
-- [ ] Documentation consistency pass: verify README covers `MaxJobs`, cancel's optional `job_id`, multi-job behavior replacing "Only one generation is in flight", feedback-path changes; verify `docs/DESIGN.md` open questions are resolved or recorded and `docs/DEVELOPMENT.md` matches reality (each task updates both as it goes — fill any gaps).
-- [ ] Final validation: `dotnet build` + offline tests; ask before Live tests.
+- [x] Documentation consistency pass: verified README (MaxJobs, cancel job_id, retention 64), DESIGN.md (open questions tracked), DEVELOPMENT.md (layout table matches code); all gaps filled or confirmed absent.
+- [x] Final validation: `dotnet build` + offline tests; ask before Live tests.
 
 ## Open follow-ups (not blocking)
 
