@@ -62,6 +62,9 @@ Live-backend constraints (see `DESIGN.md` § Testing strategy): keep Live payloa
 
 ## Protocol details
 
-- JSON-RPC 2.0 over stdio, newline-delimited; MCP `protocolVersion: "2024-11-05"`, `serverInfo: { name: "LlamaMCP", version: <app version> }` — the app version is single-sourced from `<Version>` in `LlamaMCP.csproj` (`McpServer.ServerVersion` derives it at runtime; never hardcode a version string).
+- JSON-RPC 2.0 over stdio, newline-delimited; MCP `serverInfo: { name: "LlamaMCP", version: <app version> }` — the app version is single-sourced from `<Version>` in `LlamaMCP.csproj` (`McpServer.ServerVersion` derives it at runtime; never hardcode a version string).
+- Protocol version negotiation: `initialize` echoes the client's requested `protocolVersion` when it is one of `McpServer.SupportedProtocolVersions` (`2024-11-05`, `2025-06-18`), otherwise responds with ours (`McpServer.ProtocolVersion`). The tools subset served here is shape-identical across those eras, so nothing else keys off the negotiated version.
+- `notifications/progress` follow the MCP spec shape: `progress` increases per notification; `total` is included only when the client supplied an explicit `max_tokens` (the only true completion bound), otherwise the key is omitted — never a hardcoded 0.
 - Supports `initialize`, `notifications/initialized`, `tools/list`, `tools/call`; unknown methods get `-32601`.
 - A startup banner is written to stderr (never pollutes the stdio JSON channel).
+- LLM-friendly MCP spec index: `https://modelcontextprotocol.io/llms.txt` — fetch it (e.g. via curl) to discover protocol/extension pages before exploring; extensions (e.g. MCP Tasks) are opt-in and client-support-dependent — see `DESIGN.md` § Async job model for why LlamaMCP implements its own start/result/cancel job trio instead.

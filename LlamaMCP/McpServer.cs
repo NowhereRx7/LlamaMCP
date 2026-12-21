@@ -23,6 +23,15 @@ public sealed class McpServer : IDisposable
     // metadata so one bump flows to serverInfo, the startup banner, deps.json, and the published exe.
     public static readonly string ServerVersion = typeof(McpServer).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
     public const string ProtocolVersion = "2024-11-05";
+
+    /// <summary>
+    /// Protocol versions this server understands. The tools subset served here
+    /// (initialize/tools/list/tools/call) is shape-identical across the 2024-11-05
+    /// and 2025-03-26/2025-06-18 spec revisions, so the initialize handshake
+    /// echoes whatever version the client requests from this set — otherwise it
+    /// responds with ours.
+    /// </summary>
+    internal static readonly string[] SupportedProtocolVersions = ["2024-11-05", "2025-06-18"];
     public const string StartToolName = "start";
     public const string ResultToolName = "result";
     public const string CancelToolName = "cancel";
@@ -59,6 +68,12 @@ public sealed class McpServer : IDisposable
     // behavior), and the cancel targeting all live in JobRegistry — McpServer only
     // delegates to it.
     private readonly JobRegistry _registry;
+
+    // Protocol-version negotiation for initialize: the first initialize request
+    // records the negotiated version. The tools subset we serve is identical
+    // across the supported eras, so no other behavior keys off it today.
+    private string? _negotiatedProtocolVersion;
+    internal string? NegotiatedProtocolVersion => _negotiatedProtocolVersion;
 
     /// <summary>
     /// Interval between background GET /slots polls. Tests may shorten it; values
@@ -114,7 +129,9 @@ public sealed class McpServer : IDisposable
         switch (method)
         {
             case "initialize":
-                await WriteAsync(JsonRpc.Response(id, InitializeResult())).ConfigureAwait(false);
+                var initResult = InitializeResult(body["params"] as JsonObject);
+                _negotiatedProtocolVersion ??= initResult["protocolVersion"]!.GetValue<string>();
+                await WriteAsync(JsonRpc.Response(id, initResult)).ConfigureAwait(false);
                 break;
             case "notifications/initialized":
                 break; // notifications never receive a response
@@ -133,12 +150,25 @@ public sealed class McpServer : IDisposable
         }
     }
 
-    private static JsonNode InitializeResult() => new JsonObject
+    /// <summary>
+    /// Builds the <c>initialize</c> result: echoes the client's requested
+    /// <c>protocolVersion</c> when it is one of <see cref="SupportedProtocolVersions"/>,
+    /// otherwise responds with ours (<see cref="ProtocolVersion"/>). The MCP spec
+    /// requires the server to reply with a version the client understands so it can
+    /// decide whether to disconnect; for the tools subset we serve, both supported
+    /// eras are shape-compatible.
+    /// </summary>
+    private static JsonNode InitializeResult(JsonNode? paramsNode)
     {
-        ["protocolVersion"] = ProtocolVersion,
-        ["capabilities"] = new JsonObject { ["tools"] = new JsonObject() },
-        ["serverInfo"] = new JsonObject { ["name"] = ServerName, ["version"] = ServerVersion }
-    };
+        var requested = (paramsNode as JsonObject)?["protocolVersion"]?.GetValue<string>();
+        var negotiated = SupportedProtocolVersions.Contains(requested) ? requested : ProtocolVersion;
+        return new JsonObject
+        {
+            ["protocolVersion"] = negotiated,
+            ["capabilities"] = new JsonObject { ["tools"] = new JsonObject() },
+            ["serverInfo"] = new JsonObject { ["name"] = ServerName, ["version"] = ServerVersion }
+        };
+    }
 
     /// <summary>
     /// The three async tools advertised by <c>tools/list</c>: <c>start</c> (kick off a
@@ -219,7 +249,11 @@ public sealed class McpServer : IDisposable
 
         var context = p?["arguments"]?["context"]?.GetValue<string>() ?? string.Empty;
         var enableThinking = p?["arguments"]?["enable_thinking"]?.GetValue<bool>() ?? false;
-        var maxTokens = p?["arguments"]?["max_tokens"]?.GetValue<int>() ?? DefaultMaxTokens;
+        // The client's explicit max_tokens is the ONLY true completion bound; when
+        // absent, the server default is a floor, not a ceiling, so the progress
+        // total stays unknown (omitted from notifications) rather than misleading.
+        var explicitMaxTokens = p?["arguments"]?["max_tokens"]?.GetValue<int>();
+        var maxTokens = explicitMaxTokens ?? DefaultMaxTokens;
 
         // MCP puts _meta on params; tolerate it also inside arguments for robustness.
         var progressToken = (p?["_meta"] as JsonObject)?["progressToken"]
@@ -228,7 +262,7 @@ public sealed class McpServer : IDisposable
         // The generation task is attached after admission; a result lookup treats a
         // not-yet-attached task as settled (null-safe), and the id is only handed to
         // the client with the started response.
-        job.GenerationTask = Task.Run(() => RunJobAsync(job, prompt!, context, enableThinking, maxTokens, progressToken));
+        job.GenerationTask = Task.Run(() => RunJobAsync(job, prompt!, context, enableThinking, maxTokens, explicitMaxTokens, progressToken));
 
         var payload = new JsonObject
         {
@@ -344,10 +378,12 @@ public sealed class McpServer : IDisposable
     /// <summary>
     /// Runs a started job's generation in the background. The terminal state
     /// (plus any error text) is recorded on the job itself.
+    /// <paramref name="explicitMaxTokens"/> is the client-supplied completion
+    /// bound (null when absent) — the only source for a true progress total.
     /// </summary>
-    private async Task RunJobAsync(GenerationJob job, string prompt, string context, bool enableThinking, int maxTokens, JsonNode? progressToken)
+    private async Task RunJobAsync(GenerationJob job, string prompt, string context, bool enableThinking, int maxTokens, int? explicitMaxTokens, JsonNode? progressToken)
     {
-        await job.RunAsync(prompt, context, enableThinking, maxTokens, progressToken).ConfigureAwait(false);
+        await job.RunAsync(prompt, context, enableThinking, maxTokens, explicitMaxTokens, progressToken).ConfigureAwait(false);
     }
 
     /// <summary>

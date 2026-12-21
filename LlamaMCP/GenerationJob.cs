@@ -71,7 +71,12 @@ internal sealed class GenerationJob
     /// settled jobs lazily at admission time (start order), so the job needs
     /// no settlement callback.
     /// </summary>
-    internal async Task RunAsync(string prompt, string context, bool enableThinking, int maxTokens, JsonNode? progressToken)
+    /// <summary>
+    /// <paramref name="explicitMaxTokens"/> is the client-supplied completion
+    /// bound (null when absent) — the only true source for a progress total;
+    /// the server-default <paramref name="maxTokens"/> is a floor, not a ceiling.
+    /// </summary>
+    internal async Task RunAsync(string prompt, string context, bool enableThinking, int maxTokens, int? explicitMaxTokens, JsonNode? progressToken)
     {
         var tracker = await CreateSlotsTrackerAsync((prompt.Length + context.Length) / 4).ConfigureAwait(false);
         using var pollCts = new CancellationTokenSource();
@@ -93,7 +98,7 @@ internal sealed class GenerationJob
         {
             output = await _client.StreamChatCompletionAsync(
                 prompt, context, enableThinking, maxTokens,
-                (content, totalTokens) => OnContentChunkAsync(progressToken, totalTokens, tracker, stopwatch),
+                (content, totalTokens) => OnContentChunkAsync(progressToken, totalTokens, tracker, stopwatch, explicitMaxTokens),
                 CancelCts.Token).ConfigureAwait(false);
             status = "completed";
         }
@@ -134,10 +139,16 @@ internal sealed class GenerationJob
     /// status.log lines were removed in 0.11.0: the /slots poller is the
     /// operator-facing channel, with a bounded cadence.)
     /// </summary>
-    private async Task OnContentChunkAsync(JsonNode? progressToken, int totalTokens, SlotsTracker tracker, Stopwatch stopwatch)
+    /// <summary>
+    /// <paramref name="maxTokens"/> is the caller's requested completion bound:
+    /// the only source for a true progress <c>total</c>. When the client did not
+    /// supply one (server default applies) the total is unknown and stays omitted
+    /// from the notification.
+    /// </summary>
+    private async Task OnContentChunkAsync(JsonNode? progressToken, int totalTokens, SlotsTracker tracker, Stopwatch stopwatch, int? maxTokens)
     {
         var reported = tracker.DecodedCount > 0 ? tracker.DecodedCount : totalTokens;
-        await EmitProgressAsync(progressToken, reported, stopwatch.Elapsed.TotalSeconds, tracker.TokensPerSecond).ConfigureAwait(false);
+        await EmitProgressAsync(progressToken, reported, stopwatch.Elapsed.TotalSeconds, tracker.TokensPerSecond, maxTokens).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -229,24 +240,37 @@ internal sealed class GenerationJob
         return $"generated: {tokens} tokens ({mmss}{speed})";
     }
 
-    private async Task EmitProgressAsync(JsonNode? progressToken, int tokens, double elapsedSeconds, double? tokensPerSecond)
+    /// <summary>
+    /// Emits one <c>notifications/progress</c> envelope per MCP spec:
+    /// <c>progress</c> increases monotonically per notification, and <c>total</c>
+    /// is included only when the true completion bound is known (the caller's
+    /// explicit <c>max_tokens</c>). When the total is unknown the key is omitted
+    /// entirely — never a hardcoded 0, which renders as 0/0 (or a divide-by-zero)
+    /// in clients that draw a percentage bar.
+    /// </summary>
+    private async Task EmitProgressAsync(JsonNode? progressToken, int tokens, double elapsedSeconds, double? tokensPerSecond, int? total)
     {
         if (progressToken is null)
         {
             return;
         }
 
+        var notificationParams = new JsonObject
+        {
+            ["progressToken"] = JsonRpc.CloneId(progressToken) ?? JsonValue.Create(0),
+            ["progress"] = tokens,
+            ["message"] = FormatGeneratedLine(tokens, elapsedSeconds, tokensPerSecond)
+        };
+        if (total is { } t && t > 0)
+        {
+            notificationParams["total"] = JsonValue.Create(t);
+        }
+
         await _emitNotification(new JsonObject
         {
             ["jsonrpc"] = JsonRpc.Version,
             ["method"] = "notifications/progress",
-            ["params"] = new JsonObject
-            {
-                ["progressToken"] = JsonRpc.CloneId(progressToken) ?? JsonValue.Create(0),
-                ["progress"] = tokens,
-                ["total"] = JsonValue.Create(0),
-                ["message"] = FormatGeneratedLine(tokens, elapsedSeconds, tokensPerSecond)
-            }
+            ["params"] = notificationParams
         }).ConfigureAwait(false);
     }
 

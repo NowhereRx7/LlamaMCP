@@ -329,6 +329,70 @@ public sealed class JobLifecycleTests
         Assert.NotEmpty(generated);
         Assert.All(generated, g => Assert.Matches(@"^\d{2}:\d{2}$", g.Time));
         Assert.All(generated, g => Assert.Contains(g.Tokens, new[] { 1, 2 }));
+
+        // MCP spec conformance: progress increases with each notification; the total
+        // key is omitted when the true completion bound is unknown (no max_tokens sent).
+        var progressValues = notifications
+            .Select(n => n["params"]!.AsObject()["progress"]!.GetValue<int>())
+            .ToList();
+        Assert.Equal(new[] { 1, 2 }, progressValues);
+        Assert.All(notifications, n => Assert.False(n["params"]!.AsObject().ContainsKey("total")));
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task Start_ProgressNotifications_OmitTotalWhenMaxTokensUnknown()
+    {
+        // Same flow as the echo test, focused on the params shape: with no explicit
+        // max_tokens argument the total is unknowable and must be absent — never 0.
+        var progress = new InMemoryProgressLogger();
+        var stub = TestSupport.StreamingStub();
+
+        using var server = TestSupport.NewServer(stub, progress, out var stdout);
+        server.SlotsPollInterval = TimeSpan.FromSeconds(5);
+
+        await server.HandleLineAsync(TestSupport.MakeToolsCall(1, new JsonObject { ["prompt"] = "why?" },
+            meta: new JsonObject { ["progressToken"] = "tok-1" }, toolName: McpServer.StartToolName));
+
+        var jobId = TestSupport.ResultPayload(Assert.Single(TestSupport.ParseLines(stdout)))["job_id"]!.GetValue<string>();
+        TestSupport.WaitFor(() => server.GetJobStatus(jobId) == "completed", TimeSpan.FromSeconds(10));
+
+        var notifications = TestSupport.ParseLines(stdout)
+            .Where(l => l["method"]?.GetValue<string>() == "notifications/progress")
+            .ToList();
+        Assert.Equal(2, notifications.Count);
+        Assert.All(notifications, n =>
+        {
+            var p = n["params"]!.AsObject();
+            Assert.Equal("tok-1", p["progressToken"]!.GetValue<string>());
+            Assert.False(p.ContainsKey("total"));
+            Assert.True(p["progress"]!.GetValue<int>() >= 1);
+        });
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task Start_ProgressNotifications_CarryTotalWhenMaxTokensProvided()
+    {
+        // When the client supplies max_tokens the true completion bound is knowable,
+        // so the spec-required total key is carried on every notification.
+        var progress = new InMemoryProgressLogger();
+        var stub = TestSupport.StreamingStub();
+
+        using var server = TestSupport.NewServer(stub, progress, out var stdout);
+        server.SlotsPollInterval = TimeSpan.FromSeconds(5);
+
+        await server.HandleLineAsync(TestSupport.MakeToolsCall(1, new JsonObject { ["prompt"] = "why?", ["max_tokens"] = 512 },
+            meta: new JsonObject { ["progressToken"] = 1 }, toolName: McpServer.StartToolName));
+
+        var jobId = TestSupport.ResultPayload(Assert.Single(TestSupport.ParseLines(stdout)))["job_id"]!.GetValue<string>();
+        TestSupport.WaitFor(() => server.GetJobStatus(jobId) == "completed", TimeSpan.FromSeconds(10));
+
+        var notifications = TestSupport.ParseLines(stdout)
+            .Where(l => l["method"]?.GetValue<string>() == "notifications/progress")
+            .ToList();
+        Assert.Equal(2, notifications.Count);
+        Assert.All(notifications, n => Assert.Equal(512, n["params"]!.AsObject()["total"]!.GetValue<int>()));
     }
 
     // ---------- result tool (async execution contract) ----------

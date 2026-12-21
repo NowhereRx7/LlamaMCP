@@ -1,6 +1,6 @@
 # PLAN — LlamaMCP
 
-Status: **7 open tasks (T2–T8), none picked.** T1 complete: test-suite refactor split `E2EProtocolTests.cs` into `ProtocolSurfaceTests.cs` (protocol surface) + `JobLifecycleTests.cs` (start/result/cancel + telemetry); shared stub builders moved to `TestSupport.cs`. Last green: build + offline 86/86 (0.16.0). T8 added from the spec-conformance audit (progress notification shape + protocol version negotiation). The Status line is a working snapshot, not a Process gate — update it when the queue state changes.
+Status: **6 open tasks (T2–T7), none picked.** T1 complete: test-suite refactor split `E2EProtocolTests.cs` into `ProtocolSurfaceTests.cs` (protocol surface) + `JobLifecycleTests.cs` (start/result/cancel + telemetry); shared stub builders moved to `TestSupport.cs`. Last green: build + offline 92/92 (0.17.0). The Status line is a working snapshot, not a Process gate — update it when the queue state changes.
 - Offline (default, no backend needed): `dotnet test LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category!=Live"`
 - Live (needs reachable llama-server): `dotnet test LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category=Live"` — takes ~3.5 min; the backend is slow to answer, **not hung** when it looks idle.
 
@@ -38,7 +38,7 @@ Re-read checkpoints for this section live in `.roo\rules\plan.md` (task start, p
 - [ ] **[T5] Security: input sanitization and resource limits**
 - [ ] **[T6] MCP client config generation (`gen_mcp`)**
 - [ ] **[T7] MCP client config editing (`add_mcp` / `remove_mcp`)** — unscoped placeholder; design decisions live in the task
-- [-] **[T8] Spec conformance: progress notifications + protocol version negotiation**
+- [x] **[T8] Spec conformance: progress notifications + protocol version negotiation**
 
 ## Details
 
@@ -130,8 +130,8 @@ Verified against the official spec (modelcontextprotocol.io, 2025-06-18 era) dur
 2. **No protocol version negotiation.** The spec requires the server to echo the client's requested version or respond with its own supported version; `McpServer` hardcodes `"2024-11-05"` in `InitializeResult` regardless of what the client requested. Clients that require a newer version (2025-03-26/2025-06-18) may disconnect or misbehave. Fix: echo the client's `protocolVersion` when supported, else respond with ours; consider supporting both 2024-11-05 and 2025-06-18 shapes (they are compatible for the tools subset we serve).
 3. **Minor divergences (decide at pick):** unknown *methods* without an id are silently dropped (JSON-RPC permits this; MCP spec example uses -32601 — our behavior is defensible); `initialize` does not validate the requested version (spec example shows -32602 "Unsupported protocol version" with a `data` payload); no `ping` support (spec says clients SHOULD NOT send non-ping requests before initialize — clients that ping us get -32601, which is acceptable).
 
-- [ ] Fix the progress notification shape: omit `total` when unknown (or carry the real max_tokens); unit test the notification params.
-- [ ] Implement protocol version echo/negotiation in `McpServer.InitializeResult`; unit test both eras.
-- [ ] Decide the unknown-method-without-id and version-validation divergences; record in DESIGN.md if the contract changes.
-- [ ] Docs: DEVELOPMENT.md protocol section if behavior changes.
+- [x] Fix the progress notification shape: omit `total` when unknown (or carry the real max_tokens); unit test the notification params.
+- [x] Implement protocol version echo/negotiation in `McpServer.InitializeResult`; unit test both eras.
+- [x] Decide the unknown-method-without-id and version-validation divergences; record in DESIGN.md if the contract changes.
+- [x] Docs: DEVELOPMENT.md protocol section if behavior changes.
 

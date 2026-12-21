@@ -42,6 +42,45 @@ public sealed class ProtocolSurfaceTests
         Assert.Empty(TestSupport.ParseLines(stdout));
     }
 
+    [Theory]
+    [InlineData("2024-11-05")]
+    [InlineData("2025-06-18")]
+    [Trait("Category", "Unit")]
+    public async Task Initialize_EchoesRequestedProtocolVersion(string requestedVersion)
+    {
+        // The MCP spec requires the server to reply with a version the client can
+        // understand; for supported eras we echo the client's request verbatim.
+        var progress = new InMemoryProgressLogger();
+        using var server = TestSupport.NewServer(new StubHttpMessageHandler(_ => TestSupport.Ok()), progress, out var stdout);
+
+        await server.HandleLineAsync("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"" + requestedVersion + "\"}}");
+
+        var response = Assert.Single(TestSupport.ParseLines(stdout));
+        var result = response["result"]!.AsObject();
+        Assert.Equal(requestedVersion, result["protocolVersion"]!.GetValue<string>());
+    }
+
+    [Theory]
+    [InlineData("")] // no params at all
+    [InlineData("1999-01-01")] // unsupported era
+    [Trait("Category", "Unit")]
+    public async Task Initialize_UnsupportedProtocolVersion_FallsBackToServerVersion(string? requestedVersion)
+    {
+        // Unsupported (or absent) requested version: the server responds with its
+        // own supported version; the client decides whether to proceed or disconnect.
+        var progress = new InMemoryProgressLogger();
+        using var server = TestSupport.NewServer(new StubHttpMessageHandler(_ => TestSupport.Ok()), progress, out var stdout);
+
+        var line = string.IsNullOrEmpty(requestedVersion)
+            ? """{"jsonrpc":"2.0","id":1,"method":"initialize"}"""
+            : "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"" + requestedVersion + "\"}}";
+        await server.HandleLineAsync(line);
+
+        var response = Assert.Single(TestSupport.ParseLines(stdout));
+        var result = response["result"]!.AsObject();
+        Assert.Equal(McpServer.ProtocolVersion, result["protocolVersion"]!.GetValue<string>());
+    }
+
     [Fact]
     [Trait("Category", "Unit")]
     public async Task ToolsList_ExposesThreeAsyncTools()
