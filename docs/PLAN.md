@@ -61,7 +61,7 @@ Audit decision — layout:
 
 Verified against current code: `LlamaClient.StreamChatCompletionAsync` already decodes via `StreamReader` + `ReadLineAsync(token)`, so split UTF-8 and partial lines are handled by the BCL — the original "parser hardening" premise is wrong. What is genuinely missing: no `MaxResponseContentBufferSize` on the shared `HttpClient` (unbounded memory on a hostile/runaway backend stream), and `EnsureSuccessStatusCode` throws a raw exception instead of surfacing the backend's error body. Slot attribution under `MaxJobs > 1` is a documented accepted baseline (DESIGN.md § Telemetry) — revisit only when concurrent jobs become a supported workflow, not speculatively.
 
-- [ ] Decide in DESIGN.md whether a response-size bound belongs here or with the input-limits work; record the decision in place.
+- [ ] Decide in DESIGN.md whether a response-size bound belongs here or with the input-limits work; record the decision in place. Working value under discussion: 64 MiB cap on the backend response stream. Reasoning: the SSE wire format multiplies token content by ~5-10x (JSON envelope per chunk), so 64 MiB covers a ~5-10M token generation — far beyond any realistic max_tokens; it bounds memory without ever firing in normal use. Configurable via appsettings if the decision lands here.
 - [ ] Cap the backend response stream in `LlamaClient` (buffer bound + explicit abort past the cap, surfaced as a failed job with clear error text).
 - [ ] Surface backend error bodies (non-success status) in the job's failure text instead of a bare status code.
 - [ ] Unit tests: oversized backend stream aborts; error body propagation.
