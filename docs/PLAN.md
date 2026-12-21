@@ -1,6 +1,6 @@
 # PLAN — LlamaMCP
 
-Status: **5 open tasks (T2–T6), none picked.** T1 complete: test-suite refactor split `E2EProtocolTests.cs` into `ProtocolSurfaceTests.cs` (protocol surface) + `JobLifecycleTests.cs` (start/result/cancel + telemetry); shared stub builders moved to `TestSupport.cs`. Last green: build + offline 86/86 (0.16.0). The Status line is a working snapshot, not a Process gate — update it when the queue state changes.
+Status: **6 open tasks (T2–T7), none picked.** T1 complete: test-suite refactor split `E2EProtocolTests.cs` into `ProtocolSurfaceTests.cs` (protocol surface) + `JobLifecycleTests.cs` (start/result/cancel + telemetry); shared stub builders moved to `TestSupport.cs`. Last green: build + offline 86/86 (0.16.0). The Status line is a working snapshot, not a Process gate — update it when the queue state changes.
 - Offline (default, no backend needed): `dotnet test LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category!=Live"`
 - Live (needs reachable llama-server): `dotnet test LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category=Live"` — takes ~3.5 min; the backend is slow to answer, **not hung** when it looks idle.
 
@@ -36,7 +36,8 @@ Re-read checkpoints for this section live in `.roo\rules\plan.md` (task start, p
 - [ ] **[T3] Developer experience: graceful shutdown + config validation**
 - [ ] **[T4] Observability: structured logging and request tracing**
 - [ ] **[T5] Security: input sanitization and resource limits**
-- [ ] **[T6] MCP client config generation (`gen-config`)**
+- [ ] **[T6] MCP client config generation (`gen_mcp`)**
+- [ ] **[T7] MCP client config editing (`add_mcp` / `remove_mcp`)** — unscoped placeholder; design decisions live in the task
 
 ## Details
 
@@ -91,9 +92,9 @@ Threat model reality check: the client is a trusted local coding agent over stdi
 - [ ] If bounds are adopted: cap request line size and `prompt`/`context` length with standard JSON-RPC error codes; tests for rejection.
 - [ ] Docs: security model in DESIGN.md.
 
-### [T6] MCP client config generation (`gen-config`)
+### [T6] MCP client config generation (`gen_mcp`)
 
-Generate the MCP client config JSON snippet for pasting into a client's config file, removing guess-work. Startup argument, processed **before** `McpServer` starts (no stdio loop, no server construction). Argument naming follows the existing convention in `ServerConfig.Load` (kebab-case `--flag` + ignored unknowns): `--gen-config <client>` — client name case-insensitive (`cline`, `roo`, `zoo`). No config file is read or required for this mode; defaults are built-in.
+Generate the MCP client config JSON snippet for pasting into a client's config file, removing guess-work. Startup argument, processed **before** `McpServer` starts (no stdio loop, no server construction). Argument naming follows the existing convention in `ServerConfig.Load` (kebab-case `--flag` + ignored unknowns): `--gen_mcp <client>` — client name case-insensitive (`cline`, `roo`, `zoo`). The snake_case name avoids ambiguity with `--config` (appsettings.json) and sets up the future `add_mcp`/`remove_mcp` family (T7). No config file is read or required for this mode; defaults are built-in.
 
 Shape (Zoo/Cline/Roo share the stdio shape; verify Roo's exact schema during implementation — Zoo adds non-standard extras like `disabled`/`alwaysAllow`). Outer wrapper is `mcpServers`, keyed by server name; decide the key name during implementation (spec tentatively uses `llamacp`):
 
@@ -102,8 +103,12 @@ Shape (Zoo/Cline/Roo share the stdio shape; verify Roo's exact schema during imp
 - Output: pretty-printed JSON to **stdout** (the paste surface), nothing else on stdout; a one-line confirmation to stderr. Exit 0.
 
 Sub-tasks:
-- [ ] Implement argument parsing in `Program.cs` (or a small new class per convention): detect `--gen-config`, resolve client name case-insensitively, print snippet, exit before `ServerConfig.Load`/`McpServer` wiring.
+- [ ] Implement argument parsing in `Program.cs` (or a small new class per convention): detect `--gen_mcp`, resolve client name case-insensitively, print snippet, exit before `ServerConfig.Load`/`McpServer` wiring.
 - [ ] Client registry: Cline, Roo, Zoo (shape per client; verify Roo's schema against its docs; decide the `mcpServers` key name). Unknown client → clear error listing supported names, non-zero exit.
 - [ ] Unit tests: snippet shape per client, case-insensitivity, unknown client error, stdout purity (no banner/progress lines).
 - [ ] Docs: README (usage + per-client paste location), DEVELOPMENT.md if protocol/layout notes apply.
+
+### [T7] MCP client config editing (`add_mcp` / `remove_mcp`)
+
+Unscoped placeholder — actual runtime config modification of MCP client config files (the "first step to injecting config" endgame). Deliberately not spec'd yet: the design decisions (in-place edit vs merge, backup/rollback, per-client file locations and JSON quirks, idempotency) belong inside this task once T6's generator and client registry exist. Prerequisites: T6 (generator + client registry + verified per-client schemas).
 
