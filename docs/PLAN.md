@@ -112,8 +112,10 @@ Sub-tasks:
 
 Unscoped placeholder — actual runtime config modification of MCP client config files (the "first step to injecting config" endgame). Deliberately not spec'd yet: the design decisions (in-place edit vs merge, backup/rollback, per-client file locations and JSON quirks, idempotency) belong inside this task once T6's generator and client registry exist. Prerequisites: T6 (generator + client registry + verified per-client schemas).
 
+Open design question: Cline has two global config locations (VS Code extension globalStorage vs CLI `~/.cline`); decide which T7 targets (or both, with `CLINE_MCP_SETTINGS_PATH` honored).
+
 Known config locations (user-profile-relative, not hardcoded; verify JSON shape per client during implementation):
 - Zoo (extension `ZooCodeOrganization.zoo-code`): global MCPs at `%APPDATA%\Code\User\globalStorage\ZooCodeOrganization.zoo-code\settings\mcp_settings.json`; project-level overrides at `<project-root>/.roo/mcp.json` (Zoo Code is a community continuation of Roo Code, retaining the `.roo` convention). Precedence: project-level servers override same-named global servers. Non-standard editors (VSCodium/Cursor) swap `Code` for that editor's user-data folder name.
-- Cline: `%USERPROFILE%\.cline\data\settings\cline_mcp_settings.json` (confirmed by user).
+- Cline: two global locations depending on install — VS Code extension: `%APPDATA%\Code\User\globalStorage\saoudrizwan.claude-dev\settings\cline_mcp_settings.json` (unverified by user); CLI/standalone: `%USERPROFILE%\.cline\data\settings\cline_mcp_settings.json` (confirmed by user; `CLINE_MCP_SETTINGS_PATH` env var overrides). T7 must decide which (or both) to target.
 - Roo (extension `rooveterinaryinc.roo-cline`): global MCPs at `%APPDATA%\Code\User\globalStorage\rooveterinaryinc.roo-cline\settings\mcp_settings.json` (provided by user; older versions used `cline_mcp_settings.json`). Roo also splits config across `~/.roo` (global rules/skills) and project-root files (workspace overrides) — out of scope for MCP config editing unless decided otherwise.
 
