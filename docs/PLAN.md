@@ -17,7 +17,7 @@ Ordered lifecycle, one task at a time — each step gates the next:
 7. **Commit** — mark `[x]` on the Tasks line and all its sub-tasks in the same commit that stages the changed files; brief imperative message; push. Single-run meta tasks need no item — the commit message is the record.
 8. **Publish?** — after commit+push: ask (`ask_question`, like the Live-test gate) whether to refresh `publish\` (`dotnet publish` per README) so it matches HEAD. All publish-adjacent outputs (`publish/`, `bin/`, `obj/`, `appsettings.json`) are gitignored — publishing never affects tracked files.
 
-Re-read checkpoints for this section live in `.cline\rules\plan.md` (task start, post-compaction, sub-task start/completion, before `[x]`, group folding).
+Re-read checkpoints for this section live in `.cline\rules\plan.md` (task start, post-compaction, sub-task start/completion, before `[x]`, before announcing completion, group folding).
 
 ## PLAN.md rules — never prune
 
