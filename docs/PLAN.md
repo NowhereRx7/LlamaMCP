@@ -112,3 +112,7 @@ Sub-tasks:
 
 Unscoped placeholder — actual runtime config modification of MCP client config files (the "first step to injecting config" endgame). Deliberately not spec'd yet: the design decisions (in-place edit vs merge, backup/rollback, per-client file locations and JSON quirks, idempotency) belong inside this task once T6's generator and client registry exist. Prerequisites: T6 (generator + client registry + verified per-client schemas).
 
+Known config locations (verify per client during implementation; user-profile-relative, not hardcoded):
+- Zoo (VS Code extension `zoocodeorganization.zoo-code`): `%APPDATA%\Code\User\globalStorage\zoocodeorganization.zoo-code\settings\mcp_settings.json` (e.g. `C:\Users\<user>\AppData\Roaming\...`).
+- Cline / Roo: locations to verify against each client's docs during implementation.
+
