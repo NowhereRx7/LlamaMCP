@@ -1,19 +1,19 @@
-using System.Diagnostics;
-using System.Net;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace LlamaMCP;
 
 /// <summary>
-/// MCP stdio JSON-RPC 2.0 protocol handler.
+/// MCP stdio JSON-RPC 2.0 protocol handler: method/tool dispatch, the job
+/// map, and the stdout gate.
 ///
 /// Kept deliberately separate from Program.cs and driven through an injected
-/// HttpMessageHandler so unit tests can mock every HTTP interaction (health
-/// pre-check, /slots polling, SSE completion stream) without real network
-/// access. All writes to stdout pass through a SemaphoreSlim so concurrent
-/// progress notifications can never interleave with JSON-RPC responses.
+/// HttpMessageHandler (flowing into <see cref="LlamaClient"/>) so unit tests
+/// can mock every HTTP interaction (health pre-check, /slots polling, SSE
+/// completion stream) without real network access. Each generation is a
+/// self-contained <see cref="GenerationJob"/>. All writes to stdout pass
+/// through a SemaphoreSlim so concurrent progress notifications can never
+/// interleave with JSON-RPC responses.
 /// </summary>
 public sealed class McpServer : IDisposable
 {
@@ -43,13 +43,12 @@ public sealed class McpServer : IDisposable
     /// <summary>Tool error text when <c>cancel</c> is called while no generation is in flight.</summary>
     public const string NoInFlightMessage = "No generation is currently in flight to cancel.";
 
-    private static readonly TimeSpan HealthTimeout = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan DefaultSlotsPollInterval = TimeSpan.FromSeconds(3);
     private const int DefaultMaxTokens = 2048;
 
     private readonly ServerConfig _config;
     private readonly IProgressLogger _progress;
-    private readonly HttpClient _http;
+    private readonly LlamaClient _client;
     private readonly TextWriter _stdout;
     private readonly SemaphoreSlim _stdoutGate = new(1, 1);
     private bool _disposed;
@@ -59,10 +58,10 @@ public sealed class McpServer : IDisposable
     // once (default 1 preserves the original single-in-flight behavior). Finished
     // jobs stay in _jobs so the result/cancel tools can look them up (pruning is T15).
     private readonly object _jobsGate = new();
-    private readonly Dictionary<string, JobState> _jobs = new();
+    private readonly Dictionary<string, GenerationJob> _jobs = new();
     // Tracks the most recently started job for the cancel tool; with MaxJobs > 1 this
     // is not a complete in-flight set (T15 gives cancel proper multi-job semantics).
-    private JobState? _runningJob;
+    private GenerationJob? _runningJob;
 
     /// <summary>
     /// Interval between background GET /slots polls. Tests may shorten it; values
@@ -80,10 +79,7 @@ public sealed class McpServer : IDisposable
     {
         _config = config;
         _progress = progress;
-        _http = new HttpClient(httpHandler, disposeHandler: true)
-        {
-            Timeout = Timeout.InfiniteTimeSpan // per-request timeouts are handled via CancellationToken
-        };
+        _client = new LlamaClient(config, httpHandler);
         _stdout = stdout ?? Console.Out;
     }
 
@@ -153,7 +149,7 @@ public sealed class McpServer : IDisposable
         ["error"] = new JsonObject { ["code"] = code, ["message"] = message }
     };
 
-    private static JsonNode? CloneId(JsonNode? id) => id is null ? null : JsonNode.Parse(id.ToJsonString());
+    internal static JsonNode? CloneId(JsonNode? id) => id is null ? null : JsonNode.Parse(id.ToJsonString());
 
     private static JsonNode InitializeResult() => new JsonObject
     {
@@ -312,7 +308,7 @@ public sealed class McpServer : IDisposable
         string? busyMessage = null;
         lock (_jobsGate)
         {
-            var inFlight = _jobs.Values.Where(job => !IsTerminalStatus(job.Status)).ToList();
+            var inFlight = _jobs.Values.Where(job => !GenerationJob.IsTerminalStatus(job.Status)).ToList();
             if (inFlight.Count >= _config.MaxJobs)
             {
                 var ids = string.Join(", ", inFlight.Select(job => job.Id));
@@ -327,7 +323,7 @@ public sealed class McpServer : IDisposable
         }
 
         // Fast health pre-check (~3s timeout); no job is created when the backend is down.
-        var healthError = await CheckHealthAsync().ConfigureAwait(false);
+        var healthError = await _client.CheckHealthAsync().ConfigureAwait(false);
         if (healthError is not null)
         {
             await WriteAsync(ToolResult(id, healthError, isError: true)).ConfigureAwait(false);
@@ -342,11 +338,11 @@ public sealed class McpServer : IDisposable
         var progressToken = (p?["_meta"] as JsonObject)?["progressToken"]
             ?? (p?["arguments"] as JsonObject)?["_meta"]?["progressToken"];
 
-        var job = new JobState(Guid.NewGuid().ToString("N"));
+        var job = new GenerationJob(Guid.NewGuid().ToString("N"), _client, _progress, node => WriteAsync(node), () => SlotsPollInterval);
         // Build the generation task *before* registering the job and assign it inside
         // the same lock, so a result lookup can never observe a registered job
         // without its task.
-        var generationTask = Task.Run(() => RunGenerationJobAsync(job, prompt!, context, enableThinking, maxTokens, progressToken));
+        var generationTask = Task.Run(() => RunJobAsync(job, prompt!, context, enableThinking, maxTokens, progressToken));
         lock (_jobsGate)
         {
             job.GenerationTask = generationTask;
@@ -369,7 +365,7 @@ public sealed class McpServer : IDisposable
     /// (<c>wait=false</c>) or blocks until the generation task finishes, the
     /// <c>cancel</c> tool fires the job's cancellation signal, or
     /// <see cref="ServerConfig.WaitTimeoutSeconds"/> elapses (<c>wait=true</c>).
-    /// Payloads carry live telemetry via <see cref="FormatGeneratedLine"/>.
+    /// Payloads carry live telemetry via the job's result snapshot.
     /// </summary>
     private async Task HandleResultAsync(JsonNode? id, JsonObject? p)
     {
@@ -380,7 +376,7 @@ public sealed class McpServer : IDisposable
             return;
         }
 
-        JobState? job;
+        GenerationJob? job;
         lock (_jobsGate)
         {
             if (!_jobs.TryGetValue(jobId, out job))
@@ -423,7 +419,7 @@ public sealed class McpServer : IDisposable
             }
         }
 
-        var snapshot = TakeResultSnapshot(job, timedOut);
+        var snapshot = job.TakeResultSnapshot(timedOut);
         await WriteAsync(ToolResult(id, snapshot.ToJsonString(), isError: timedOut)).ConfigureAwait(false);
     }
 
@@ -438,21 +434,14 @@ public sealed class McpServer : IDisposable
     /// </summary>
     private async Task HandleCancelAsync(JsonNode? id)
     {
-        JobState? job;
+        GenerationJob? job;
         lock (_jobsGate)
         {
             job = _runningJob;
-            if (job is not null && job.Status == "running")
-            {
-                // Publish the terminal state before signalling cancellation, so a
-                // concurrent result(wait=true/…) snapshot observes "cancelled" even
-                // if the transport ignores the token and the generation task lags.
-                job.Status = "cancelled";
-                if (job.Stopwatch is { } stopwatch)
-                {
-                    job.ElapsedSeconds = stopwatch.Elapsed.TotalSeconds;
-                }
-            }
+            // Publish the terminal state before signalling cancellation, so a
+            // concurrent result(wait=true/…) snapshot observes "cancelled" even
+            // if the transport ignores the token and the generation task lags.
+            job?.PublishCancelledIfRunning();
         }
 
         if (job is null)
@@ -473,104 +462,17 @@ public sealed class McpServer : IDisposable
     }
 
     /// <summary>
-    /// Builds the <c>result</c> payload for a job lookup. While running (or timed
-    /// out) the telemetry elapsed time is read live from the job's stopwatch; once
-    /// settled it uses the frozen <see cref="JobState.ElapsedSeconds"/>.
+    /// Runs a started job's generation in the background and retires it from the
+    /// cancel-tool slot once it settles, so a follow-up start is immediately
+    /// possible. The terminal state (plus any error text) is recorded on the job
+    /// itself; clearing <c>_runningJob</c> stays here because the job map is
+    /// server state.
     /// </summary>
-    private JsonObject TakeResultSnapshot(JobState job, bool timedOut)
+    private async Task RunJobAsync(GenerationJob job, string prompt, string context, bool enableThinking, int maxTokens, JsonNode? progressToken)
     {
-        var status = timedOut ? "timeout" : job.Status;
-        var elapsed = job.Stopwatch is { } stopwatch && !IsTerminalStatus(job.Status)
-            ? stopwatch.Elapsed.TotalSeconds
-            : job.ElapsedSeconds;
-
-        var payload = new JsonObject
-        {
-            ["status"] = status,
-            ["job_id"] = job.Id,
-            ["telemetry"] = FormatGeneratedLine(job.Tracker?.DecodedCount ?? 0, elapsed, job.Tracker?.TokensPerSecond)
-        };
-
-        if (timedOut)
-        {
-            payload["next_action"] = $"Call result again with job_id {job.Id} (wait=true blocks until the generation finishes).";
-            return payload;
-        }
-
-        if (job.Status == "completed")
-        {
-            payload["output"] = job.Output;
-        }
-        else if (job.Status == "failed")
-        {
-            payload["error"] = job.Error;
-        }
-
-        return payload;
-    }
-
-    private static bool IsTerminalStatus(string status) =>
-        status is "completed" or "failed" or "cancelled";
-
-    /// <summary>
-    /// Runs a started job's generation in the background, reusing the T0 slot
-    /// snapshot, /slots poller, and streaming-completion machinery.
-    /// The terminal state (plus any error text) is recorded on the job, and the job
-    /// stops counting toward the capacity guard in the same lock acquisition, so a
-    /// follow-up start is immediately possible once the job finishes.
-    /// </summary>
-    private async Task RunGenerationJobAsync(JobState job, string prompt, string context, bool enableThinking, int maxTokens, JsonNode? progressToken)
-    {
-        var tracker = await CreateSlotsTrackerAsync((prompt.Length + context.Length) / 4).ConfigureAwait(false);
-        using var pollCts = new CancellationTokenSource();
-        var stopwatch = Stopwatch.StartNew();
+        await job.RunAsync(prompt, context, enableThinking, maxTokens, progressToken).ConfigureAwait(false);
         lock (_jobsGate)
         {
-            // Publish telemetry handles so result(wait=true/false) can report live
-            // progress; the poller and the job outcome only ever read them, never mutate.
-            job.Tracker = tracker;
-            job.Stopwatch = stopwatch;
-        }
-
-        var pollerTask = PollSlotsAsync(pollCts.Token, tracker, stopwatch);
-
-        var status = "failed";
-        string? output = null;
-        string? error = null;
-        try
-        {
-            output = await CompleteStreamingAsync(
-                prompt, context, enableThinking, maxTokens, progressToken, tracker, stopwatch,
-                job.CancelCts.Token).ConfigureAwait(false);
-            status = "completed";
-        }
-        catch (OperationCanceledException)
-        {
-            status = "cancelled";
-        }
-        catch (Exception ex)
-        {
-            error = ex.Message;
-        }
-        finally
-        {
-            pollCts.Cancel();
-            try
-            {
-                await pollerTask;
-            }
-            catch
-            {
-                // Best-effort poller; its failure must not affect the job outcome.
-            }
-        }
-
-        lock (_jobsGate)
-        {
-            job.Status = status;
-            job.Output = output;
-            job.Error = error;
-            job.ElapsedSeconds = stopwatch.Elapsed.TotalSeconds;
             if (ReferenceEquals(_runningJob, job))
             {
                 _runningJob = null;
@@ -602,289 +504,6 @@ public sealed class McpServer : IDisposable
         }
     }
 
-    /// <summary>State record for one generation started via the <c>start</c> tool.</summary>
-    private sealed class JobState
-    {
-        public JobState(string id) => Id = id;
-
-        public string Id { get; }
-
-        /// <summary>"running" until the background task finishes, then "completed"/"failed"/"cancelled".</summary>
-        public string Status { get; set; } = "running";
-
-        /// <summary>Assembled completion text; null unless the job completed.</summary>
-        public string? Output { get; set; }
-
-        /// <summary>Failure reason; null unless the job failed.</summary>
-        public string? Error { get; set; }
-
-        /// <summary>
-        /// The background generation task. Assigned before the job is registered in
-        /// <c>_jobs</c>, so a result lookup can never observe a job without its task.
-        /// </summary>
-        public Task? GenerationTask { get; set; }
-
-        /// <summary>Live /slots telemetry tracker; published once the generation starts.</summary>
-        public SlotsTracker? Tracker { get; set; }
-
-        /// <summary>Generation stopwatch; published once the generation starts.</summary>
-        public Stopwatch? Stopwatch { get; set; }
-
-        /// <summary>Total elapsed generation seconds, frozen when the job settles (0 while running).</summary>
-        public double ElapsedSeconds { get; set; }
-
-        /// <summary>
-        /// Per-job cancellation source fired by the <c>cancel</c> tool; its token is
-        /// threaded through the streaming completion. Intentionally never disposed:
-        /// job entries live for the server's lifetime, and disposing would turn a
-        /// late <c>cancel()</c> into an <see cref="ObjectDisposedException"/>.
-        /// </summary>
-        public CancellationTokenSource CancelCts { get; } = new();
-    }
-
-    /// <summary>
-    /// GET {BaseUrl}/health with a ~3s timeout.
-    /// Returns the MCP error text to surface, or null when healthy.
-    /// </summary>
-    private async Task<string?> CheckHealthAsync()
-    {
-        try
-        {
-            using var cts = new CancellationTokenSource(HealthTimeout);
-            using var response = await _http.GetAsync($"{_config.BaseUrl}/health", cts.Token).ConfigureAwait(false);
-
-            if (response.StatusCode == HttpStatusCode.ServiceUnavailable)
-            {
-                return LoadingMessage;
-            }
-
-            return response.IsSuccessStatusCode ? null : OfflineMessage;
-        }
-        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
-        {
-            return OfflineMessage;
-        }
-    }
-
-    /// <summary>
-    /// Takes the T0 snapshot of GET {BaseUrl}/slots immediately before the completion
-    /// POST. Best-effort: on failure returns a tracker with an empty baseline, which
-    /// still latches onto the first slot that shows processing activity.
-    /// </summary>
-    private async Task<SlotsTracker> CreateSlotsTrackerAsync(int estimatedPromptTokens)
-    {
-        string? t0 = null;
-        try
-        {
-            using var cts = new CancellationTokenSource(HealthTimeout);
-            using var response = await _http.GetAsync($"{_config.BaseUrl}/slots", cts.Token).ConfigureAwait(false);
-            if (response.IsSuccessStatusCode)
-            {
-                t0 = await response.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
-            }
-        }
-        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
-        {
-            // Best-effort; the tracker degrades gracefully without a baseline.
-        }
-
-        return new SlotsTracker(estimatedPromptTokens, t0);
-    }
-
-    /// <summary>Polls GET {BaseUrl}/slots every <see cref="SlotsPollInterval"/> until the completion finishes.</summary>
-    private async Task PollSlotsAsync(CancellationToken cancellationToken, SlotsTracker tracker, Stopwatch stopwatch)
-    {
-        while (!cancellationToken.IsCancellationRequested)
-        {
-            try
-            {
-                using var response = await _http.GetAsync($"{_config.BaseUrl}/slots", cancellationToken).ConfigureAwait(false);
-                if (response.IsSuccessStatusCode)
-                {
-                    var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-                    var telemetry = tracker.Observe(body, stopwatch.Elapsed.TotalSeconds);
-                    if (telemetry.HasValue)
-                    {
-                        await LogSlotsTelemetryAsync(telemetry.Value, stopwatch).ConfigureAwait(false);
-                    }
-                }
-            }
-            catch when (cancellationToken.IsCancellationRequested)
-            {
-                return;
-            }
-            catch
-            {
-                // Transient poll failures must not abort the ongoing completion.
-            }
-
-            try
-            {
-                await Task.Delay(SlotsPollInterval, cancellationToken).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                return;
-            }
-        }
-    }
-
-    private async Task LogSlotsTelemetryAsync(SlotTelemetry telemetry, Stopwatch stopwatch)
-    {
-        if (telemetry.Processed is { } processed && telemetry.Total is { } total)
-        {
-            // On KV-cache-reuse runs n_prompt_tokens_processed counts only the newly
-            // evaluated (uncached) tail, so raw processed/total appears to stall before
-            // decode. Add the cached prefix tokens to reach the true prefill total,
-            // clamped to the full prompt size, and surface the cached count when present.
-            var effective = Math.Min(total, telemetry.Cached + processed);
-            var prefill = telemetry.Cached > 0
-                ? $"prefill: {effective}/{total} (cached: {telemetry.Cached})"
-                : $"prefill: {effective}/{total}";
-            await _progress.LogAsync(prefill).ConfigureAwait(false);
-        }
-
-        await _progress.LogAsync(FormatGeneratedLine(telemetry.Decoded, stopwatch.Elapsed.TotalSeconds, telemetry.TokensPerSecond)).ConfigureAwait(false);
-    }
-
-    /// <summary>
-    /// Formats the generation-progress line shared by the /slots poller and the SSE
-    /// chunk loop: <c>generated: N tokens (mm:ss[, R.R tok/s])</c>. The rate is
-    /// omitted when it can't be computed (first sample, or zero inter-poll delta).
-    /// </summary>
-    private static string FormatGeneratedLine(int tokens, double elapsedSeconds, double? tokensPerSecond)
-    {
-        var elapsed = TimeSpan.FromSeconds(Math.Max(0, elapsedSeconds));
-        var mmss = $"{(int)elapsed.TotalMinutes:00}:{elapsed.Seconds:00}";
-        var speed = tokensPerSecond is { } rate && rate > 0 ? $", {rate:F1} tok/s" : string.Empty;
-        return $"generated: {tokens} tokens ({mmss}{speed})";
-    }
-
-    /// <summary>
-    /// Streams POST {BaseUrl}/v1/chat/completions (stream: true SSE) and
-    /// assembles the reply, emitting MCP notifications/progress when requested.
-    /// <paramref name="cancellationToken"/> aborts the request and the read loop
-    /// when the job's <c>cancel</c> tool fires.
-    /// </summary>
-    private async Task<string> CompleteStreamingAsync(
-        string question, string context, bool enableThinking, int maxTokens, JsonNode? progressToken,
-        SlotsTracker tracker, Stopwatch stopwatch, CancellationToken cancellationToken)
-    {
-        var payload = new JsonObject
-        {
-            ["model"] = _config.Model,
-            ["stream"] = true,
-            ["max_tokens"] = maxTokens,
-            ["messages"] = new JsonArray(
-                new JsonObject { ["role"] = "user", ["content"] = question },
-                new JsonObject { ["role"] = "system", ["content"] = context })
-        };
-
-        if (enableThinking)
-        {
-            payload["chat_template_kwargs"] = new JsonObject { ["enable_thinking"] = true };
-        }
-
-        using var request = new HttpRequestMessage(HttpMethod.Post, $"{_config.BaseUrl}/v1/chat/completions")
-        {
-            Content = new StringContent(payload.ToString(), Encoding.UTF8, "application/json")
-        };
-
-        var totalTokens = 0;
-        var reply = new StringBuilder();
-        using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
-        response.EnsureSuccessStatusCode();
-
-        var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
-        using var reader = new StreamReader(stream);
-
-        while (true)
-        {
-            var line = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
-            if (line is null)
-            {
-                break;
-            }
-
-            if (!line.StartsWith("data:", StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            var data = line.Substring(5).Trim();
-            if (data == "[DONE]")
-            {
-                break;
-            }
-
-            var content = ExtractChunkContent(data, ref totalTokens);
-            if (!string.IsNullOrEmpty(content))
-            {
-                reply.Append(content);
-
-                // One consistent token source for progress notifications: the live
-                // /slots decoded count when available, otherwise the SSE usage count.
-                // (Per-chunk status.log lines were removed in T12: the /slots poller
-                // is the operator-facing channel, with a bounded cadence.)
-                var reported = tracker.DecodedCount > 0 ? tracker.DecodedCount : totalTokens;
-                var elapsed = stopwatch.Elapsed.TotalSeconds;
-                await EmitProgressAsync(progressToken, reported, elapsed, tracker.TokensPerSecond).ConfigureAwait(false);
-            }
-        }
-
-        return reply.ToString().Trim();
-    }
-
-    private static string ExtractChunkContent(string data, ref int totalTokens)
-    {
-        try
-        {
-            if (JsonNode.Parse(data) is not JsonObject o)
-            {
-                return string.Empty;
-            }
-
-            var usage = o["usage"] as JsonObject;
-            if (usage?["completion_tokens"] is JsonNode completionTokens)
-            {
-                totalTokens = completionTokens.GetValue<int>();
-            }
-
-            if (o["choices"] is not JsonArray choices || choices.Count == 0)
-            {
-                return string.Empty;
-            }
-
-            var delta = (choices[0] as JsonObject)?["delta"] as JsonObject;
-            return delta?["content"]?.GetValue<string>() ?? string.Empty;
-        }
-        catch (JsonException)
-        {
-            return string.Empty;
-        }
-    }
-
-    private async Task EmitProgressAsync(JsonNode? progressToken, int tokens, double elapsedSeconds, double? tokensPerSecond)
-    {
-        if (progressToken is null)
-        {
-            return;
-        }
-
-        await WriteAsync(new JsonObject
-        {
-            ["jsonrpc"] = JsonRpcVersion,
-            ["method"] = "notifications/progress",
-            ["params"] = new JsonObject
-            {
-                ["progressToken"] = CloneId(progressToken) ?? JsonValue.Create(0),
-                ["progress"] = tokens,
-                ["total"] = JsonValue.Create(0),
-                ["message"] = FormatGeneratedLine(tokens, elapsedSeconds, tokensPerSecond)
-            }
-        }).ConfigureAwait(false);
-    }
-
     private async Task WriteAsync(JsonNode message) => await WriteAsync(message.ToJsonString()).ConfigureAwait(false);
 
     private async Task WriteAsync(string message)
@@ -909,7 +528,7 @@ public sealed class McpServer : IDisposable
         }
 
         _disposed = true;
-        _http.Dispose();
+        _client.Dispose();
         _stdoutGate.Dispose();
     }
 }

@@ -1,6 +1,6 @@
 # PLAN — LlamaMCP
 
-Status: **4 open tasks (T14–T17):** self-contained jobs + job registry, `McpServer.cs` decomposition, docs sync + final validation. Last green: build + offline 83/83 + Live 3/3 (0.12.0).
+Status: **3 open tasks (T15–T17):** job registry, `McpServer.cs` decomposition, docs sync + final validation. Last green: build + offline 83/83 (0.13.0); Live 3/3 last verified at 0.12.0.
 - Offline (default, no backend needed): `dotnet test LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category!=Live"`
 - Live (needs reachable llama-server): `dotnet test LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category=Live"` — takes ~3.5 min; the backend is slow to answer, **not hung** when it looks idle.
 
@@ -35,7 +35,7 @@ Re-read checkpoints for this section live in `.cline\rules\plan.md` (task start,
 - [x] **[T11] Docs restructure (DESIGN + DEVELOPMENT)**
 - [x] **[T12] Async-feedback audit + legacy tool path**
 - [x] **[T13] Multiple concurrent jobs (`MaxJobs`)**
-- [-] **[T14] Self-contained `GenerationJob` + `LlamaClient`**
+- [x] **[T14] Self-contained `GenerationJob` + `LlamaClient`**
 - [ ] **[T15] Job registry: cancel semantics, concurrent dispatch, retention**
 - [ ] **[T16] `McpServer.cs` decomposition**
 - [ ] **[T17] Docs sync + final validation**
@@ -64,10 +64,10 @@ Configurable concurrent-job limit — end-to-end: config knob, enforcement, test
 
 ### [T14] Self-contained `GenerationJob` + `LlamaClient`
 Requirement: one job owns ALL of its llama-server communications, monitoring, status, and result.
-- [ ] New file `LlamaClient.cs`: every HTTP interaction — health pre-check, /slots T0 snapshot + polling GET, /v1/chat/completions SSE streaming. Shared instance (HttpClient is thread-safe); per-request timeouts via CancellationToken as today.
-- [ ] New file `GenerationJob.cs`: one job = id, status ("running" → "completed"/"failed"/"cancelled"), output/error, per-job `CancelCts`, its `SlotsTracker` + T0, its /slots poll loop, its stopwatch/elapsed, its SSE completion call, and the result-snapshot payload logic (from `TakeResultSnapshot`).
-- [ ] Moves out of `McpServer.cs`: `JobState`, `RunGenerationJobAsync`, `CreateSlotsTrackerAsync`, `PollSlotsAsync`, `CompleteStreamingAsync`, `ExtractChunkContent`, `EmitProgressAsync`. `McpServer` keeps protocol dispatch + the stdout gate.
-- [ ] No behavior change at default config; existing offline tests stay green.
+- [x] New file `LlamaClient.cs`: every HTTP interaction — health pre-check, /slots T0 snapshot + polling GET, /v1/chat/completions SSE streaming. Shared instance (HttpClient is thread-safe); per-request timeouts via CancellationToken as today.
+- [x] New file `GenerationJob.cs`: one job = id, status ("running" → "completed"/"failed"/"cancelled"), output/error, per-job `CancelCts`, its `SlotsTracker` + T0, its /slots poll loop, its stopwatch/elapsed, its SSE completion call, and the result-snapshot payload logic (from `TakeResultSnapshot`).
+- [x] Moves out of `McpServer.cs`: `JobState`, `RunGenerationJobAsync`, `CreateSlotsTrackerAsync`, `PollSlotsAsync`, `CompleteStreamingAsync`, `ExtractChunkContent`, `EmitProgressAsync`. `McpServer` keeps protocol dispatch + the stdout gate. — Done: `GenerationJob` owns status/output/error, `CancelCts`, tracker + T0, poll loop, stopwatch, SSE call, result snapshot; `LlamaClient` owns all HTTP (health, /slots, chat SSE). `McpServer` retains only a thin `RunJobAsync` wrapper that retires `_runningJob` under `_jobsGate` (job map stays server state). `McpServer.CloneId` widened to `internal` for the job's progress notifications.
+- [x] No behavior change at default config; existing offline tests stay green. — Build clean; offline 83/83, no test edits.
 
 ### [T15] Job registry: cancel semantics, concurrent dispatch, retention
 - [ ] New file `JobRegistry.cs`: id→job map; move job lifecycle + T13's admission check into it so `McpServer` delegates (no behavior change).
