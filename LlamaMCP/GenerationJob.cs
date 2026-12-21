@@ -131,7 +131,7 @@ internal sealed class GenerationJob
     /// Handles one SSE content delta from this job's completion stream. One
     /// consistent token source for progress notifications: the live /slots
     /// decoded count when available, otherwise the SSE usage count. (Per-chunk
-    /// status.log lines were removed in T12: the /slots poller is the
+    /// status.log lines were removed in 0.11.0: the /slots poller is the
     /// operator-facing channel, with a bounded cadence.)
     /// </summary>
     private async Task OnContentChunkAsync(JsonNode? progressToken, int totalTokens, SlotsTracker tracker, Stopwatch stopwatch)
