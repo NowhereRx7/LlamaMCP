@@ -96,7 +96,7 @@ Threat model reality check: the client is a trusted local coding agent over stdi
 
 Generate the MCP client config JSON snippet for pasting into a client's config file, removing guess-work. Startup argument, processed **before** `McpServer` starts (no stdio loop, no server construction). Argument naming follows the existing convention in `ServerConfig.Load` (kebab-case `--flag` + ignored unknowns): `--gen_mcp <client>` — client name case-insensitive (`cline`, `roo`, `zoo`). The snake_case name avoids ambiguity with `--config` (appsettings.json) and sets up the future `add_mcp`/`remove_mcp` family (T7). No config file is read or required for this mode; defaults are built-in.
 
-Shape (Zoo/Cline/Roo share the stdio shape; verify Roo's exact schema during implementation — Zoo adds non-standard extras like `disabled`/`alwaysAllow`). Outer wrapper is `mcpServers`, keyed by server name; decide the key name during implementation (spec tentatively uses `llamacp`):
+Shape (Zoo/Cline/Roo share the stdio shape; verify each client's exact schema during implementation — Zoo adds non-standard extras like `disabled`/`alwaysAllow`). Outer wrapper is `mcpServers`, keyed by server name; decide the key name during implementation (spec tentatively uses `llamacp`):
 
 - Zoo/Cline: `{ "mcpServers": { "<key>": { "command": "<exe>", "args": [], "env": {} } } }` — env carries config overrides (e.g. `LLAMAMCP_BASE_URL`) only if/when env-var support exists; today config is file-only, so env is `{}`. Zoo extras (`disabled`, `alwaysAllow`) are client-specific — include only if the client's schema supports them; do not emit for Cline/Roo unless verified.
 - Command: the published exe path (`publish\LlamaMCP.exe` or the running exe's path); args: none (server reads its own appsettings.json beside the exe).
@@ -112,8 +112,8 @@ Sub-tasks:
 
 Unscoped placeholder — actual runtime config modification of MCP client config files (the "first step to injecting config" endgame). Deliberately not spec'd yet: the design decisions (in-place edit vs merge, backup/rollback, per-client file locations and JSON quirks, idempotency) belong inside this task once T6's generator and client registry exist. Prerequisites: T6 (generator + client registry + verified per-client schemas).
 
-Known config locations (verify per client during implementation; user-profile-relative, not hardcoded):
-- Zoo (VS Code extension `zoocodeorganization.zoo-code`): `%APPDATA%\Code\User\globalStorage\zoocodeorganization.zoo-code\settings\mcp_settings.json` (e.g. `C:\Users\<user>\AppData\Roaming\...`).
+Known config locations (user-profile-relative, not hardcoded; verify JSON shape per client during implementation):
+- Zoo (extension `ZooCodeOrganization.zoo-code`): global MCPs at `%APPDATA%\Code\User\globalStorage\ZooCodeOrganization.zoo-code\settings\mcp_settings.json`; project-level overrides at `<project-root>/.roo/mcp.json` (Zoo Code is a community continuation of Roo Code, retaining the `.roo` convention). Precedence: project-level servers override same-named global servers. Non-standard editors (VSCodium/Cursor) swap `Code` for that editor's user-data folder name.
 - Cline: `%USERPROFILE%\.cline\data\settings\cline_mcp_settings.json` (confirmed by user).
 - Roo (extension `rooveterinaryinc.roo-cline`): global MCPs at `%APPDATA%\Code\User\globalStorage\rooveterinaryinc.roo-cline\settings\mcp_settings.json` (provided by user; older versions used `cline_mcp_settings.json`). Roo also splits config across `~/.roo` (global rules/skills) and project-root files (workspace overrides) — out of scope for MCP config editing unless decided otherwise.
 
