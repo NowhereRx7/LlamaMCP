@@ -32,7 +32,7 @@ Re-read checkpoints for this section live in `.roo\rules\plan.md` (task start, p
 ## Tasks
 
 - [x] **[T1] Test-suite refactor: split E2EProtocolTests by concern**
-- [ ] **[T2] Robustness: SSE parser hardening + slot attribution under concurrency**
+- [-] **[T2] Robustness: SSE parser hardening + slot attribution under concurrency**
 - [ ] **[T3] Developer experience: graceful shutdown + config validation**
 - [ ] **[T4] Observability: structured logging and request tracing**
 - [ ] **[T5] Security: input sanitization and resource limits**
