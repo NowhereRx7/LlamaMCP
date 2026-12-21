@@ -1,6 +1,6 @@
 # PLAN — LlamaMCP
 
-Status: **0 open tasks.** Queue empty; the completed group was pruned (its record lives in git history). Last green: build + offline 86/86 + Live 3/3 (0.16.0). The Status line is a working snapshot, not a Process gate — update it when the queue state changes.
+Status: **1 open task (T18):** test-suite refactor — split `E2EProtocolTests.cs` (~918 lines) by concern. Last green: build + offline 86/86 + Live 3/3 (0.16.0). The Status line is a working snapshot, not a Process gate — update it when the queue state changes.
 - Offline (default, no backend needed): `dotnet test LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category!=Live"`
 - Live (needs reachable llama-server): `dotnet test LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category=Live"` — takes ~3.5 min; the backend is slow to answer, **not hung** when it looks idle.
 
@@ -29,6 +29,23 @@ Re-read checkpoints for this section live in `.roo\rules\plan.md` (task start, p
 ## Environment & conventions
 
 - Environment facts have permanent homes — `docs/DEVELOPMENT.md` (platform + shell quirks, build, test stack, Live constraints, layout, protocol) and `docs/DESIGN.md` (rationale, conventions, documentation layout). This section keeps only working-queue-specific facts; per the Cleanup rule, items are pruned here once they gain a permanent home.
+## Tasks
+
+- [ ] **[T18] Test-suite refactor: split E2EProtocolTests by concern**
+
+## Details
+
+### [T18] Test-suite refactor: split E2EProtocolTests by concern
+
+`E2EProtocolTests.cs` (~918 lines, 25 tests) has outgrown its name: it mixes JSON-RPC protocol-surface tests with start/result/cancel job-lifecycle E2E tests and /slots telemetry E2E tests. Split by concern into separate test classes (new files per convention); no test logic changes, no behavior changes — pure reorganization.
+
+- [ ] Audit the current test groups in `E2EProtocolTests.cs` and decide the split boundaries (protocol surface vs job lifecycle vs telemetry); record the chosen file layout in `docs/DEVELOPMENT.md`'s layout table.
+- [ ] Extract the protocol-surface tests (initialize, initialized notification, tools/list, unknown method, malformed JSON, non-object request, blank/BOM lines, unknown tool name) into a dedicated class/file.
+- [ ] Extract the job-lifecycle E2E tests (start admission/busy/MaxJobs/health-gate/offline, result snapshot/wait/timeout, cancel targeted/all/unblock, retention pruning) into a dedicated class/file.
+- [ ] Extract the /slots telemetry E2E tests (single-slot progress lines, KV-cache prefill line, progress-notification echo) into a dedicated class/file — or fold them into the closest existing suite if that proves cleaner; decide during the audit and record it.
+- [ ] Shared test fixtures/helpers (`TestConfig`, `NewServer`, stub handlers) move to `TestSupport.cs` or a new support file if they become cross-class; no duplication.
+- [ ] Offline suite green with the same test count (no tests lost, renamed, or skipped); `docs/DEVELOPMENT.md` layout table updated.
 
 ## Open follow-ups (not blocking)
+
 
