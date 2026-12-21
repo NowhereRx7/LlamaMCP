@@ -1,6 +1,6 @@
 # PLAN — LlamaMCP
 
-Status: **2 open tasks (T16–T17):** `McpServer.cs` decomposition, docs sync + final validation. Last green: build + offline 86/86 (0.14.0); Live 3/3 last verified at 0.12.0.
+Status: **1 open task (T17):** docs sync + final validation. Last green: build + offline 86/86 (0.15.0); Live 3/3 last verified at 0.12.0. The Status line is a working snapshot, not a Process gate — update it when the queue state changes.
 - Offline (default, no backend needed): `dotnet test LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category!=Live"`
 - Live (needs reachable llama-server): `dotnet test LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category=Live"` — takes ~3.5 min; the backend is slow to answer, **not hung** when it looks idle.
 
@@ -8,8 +8,8 @@ Status: **2 open tasks (T16–T17):** `McpServer.cs` decomposition, docs sync + 
 
 Ordered lifecycle, one task at a time — each step gates the next:
 
-1. **Pick** — resume the existing `[-]` task, or mark the next todo `[-]`. Marking is the task's **first edit** and must be committed before any code change: new work's spec commit carries the `[-]`; a task whose spec already exists gets a standalone marker commit. Never write code while the task line still reads `[ ]`.
-2. **Version** — bump only when starting a new task (not resuming): `<Version>` in `LlamaMCP.csproj` Y+1 with Z→0; the bump rides on that task's first commit (the spec commit for new work). Unplanned work (no PLAN.md task line) bumps Z+1 on that fix's commit. Resuming an existing `[-]` task bumps nothing — its version started at its pick. The version is a unique monotonic label per task start — the number does not encode the task ID (IDs may restart after a fold); task identity lives in git history. Never bump at completion. No git tags for now; x stays 0 while pre-release.
+1. **Pick** — resume the existing `[-]` task, or mark the next todo `[-]`. Marking is the task's **first edit**: commit and push PLAN.md alone as a standalone marker commit (nothing else in it — no version bump, no code) before any code change, so upstream sees the task started. Never write code while the task line still reads `[ ]`.
+2. **Version** — bump only when starting a new task (not resuming): `<Version>` in `LlamaMCP.csproj` Y+1 with Z→0; the bump rides on that task's first **code** commit (never the pick marker commit). Unplanned work (no PLAN.md task line) bumps Z+1 on that fix's commit. Resuming an existing `[-]` task bumps nothing — its version started at its pick. The version is a unique monotonic label per task start — the number does not encode the task ID (IDs may restart after a fold); task identity lives in git history. Never bump at completion. No git tags for now; x stays 0 while pre-release.
 3. **Work** — implement the Details spec sub-task by sub-task: mark each `- [ ]` sub-task `[-]` when you start it and `[x]` when it lands — the at-most-one-`[-]` discipline applies to sub-tasks too, so never batch-mark them at the end. Sub-task marks are working state, not history: each transition is made in the working tree the moment it happens (that working tree is the state post-compaction reads), and check-offs reach git only via the task's step-7 commit. Follow the spec strictly; if it is wrong or incomplete, update that Details section (commit the doc change) instead of improvising.
 4. **Build** — `dotnet build` green.
 5. **Test** — offline suite green (commands in the preamble above); offline tests may run without asking, but **always ask first** (`ask_question`) before running Live tests — slow and hits the shared backend. Never commit failing code — the item stays `[-]`.
