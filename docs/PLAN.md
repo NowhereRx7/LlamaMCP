@@ -37,7 +37,7 @@ Re-read checkpoints for this section live in `.roo\rules\plan.md` (task start, p
 - [x] **[T13] Multiple concurrent jobs (`MaxJobs`)**
 - [x] **[T14] Self-contained `GenerationJob` + `LlamaClient`**
 - [x] **[T15] Job registry: cancel semantics, concurrent dispatch, retention**
-- [ ] **[T16] `McpServer.cs` decomposition**
+- [-] **[T16] `McpServer.cs` decomposition**
 - [ ] **[T17] Docs sync + final validation**
 
 ## Details
