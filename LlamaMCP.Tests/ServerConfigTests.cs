@@ -357,4 +357,62 @@ public sealed class ServerConfigTests : IDisposable
 
         Assert.Equal(1, cfg.MaxJobs);
     }
+
+    // ---------- Response-buffer setting: MaxResponseBufferSizeBytes ----------
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public void Ctor_MaxResponseBufferSizeBytes_DefaultsTo64MiB()
+    {
+        var cfg = new ServerConfig("http://localhost:8080", "m", "status.log");
+
+        Assert.Equal(64L * 1024 * 1024, cfg.MaxResponseBufferSizeBytes);
+        Assert.Equal(ServerConfig.DefaultMaxResponseBufferSizeBytes, cfg.MaxResponseBufferSizeBytes);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    [InlineData(long.MinValue)]
+    [Trait("Category", "Unit")]
+    public void Ctor_MaxResponseBufferSizeBytesBelowOne_ClampsToDefault(long maxResponseBufferSizeBytes)
+    {
+        var cfg = new ServerConfig("http://localhost:8080", "m", "status.log", maxResponseBufferSizeBytes: maxResponseBufferSizeBytes);
+
+        Assert.Equal(ServerConfig.DefaultMaxResponseBufferSizeBytes, cfg.MaxResponseBufferSizeBytes);
+    }
+
+    [Theory]
+    [InlineData(1024, 1024)]
+    [InlineData(64L * 1024 * 1024, 64L * 1024 * 1024)]
+    [InlineData(1L * 1024 * 1024 * 1024, 1L * 1024 * 1024 * 1024)]
+    [Trait("Category", "Unit")]
+    public void Ctor_MaxResponseBufferSizeBytesAtOrAboveOne_IsKept(long given, long expected)
+    {
+        var cfg = new ServerConfig("http://localhost:8080", "m", "status.log", maxResponseBufferSizeBytes: given);
+
+        Assert.Equal(expected, cfg.MaxResponseBufferSizeBytes);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public void Load_ConfigFile_MaxResponseBufferSizeBytes_AppliesAndNormalizes()
+    {
+        var path = WriteTempConfig("""{"maxresponsebuffersizebytes": 4096}""");
+
+        var cfg = ServerConfig.Load(["--config", path]);
+
+        Assert.Equal(4096, cfg.MaxResponseBufferSizeBytes); // binding is case-insensitive, like every other key
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public void Load_ConfigFile_MaxResponseBufferSizeBytesBelowOne_ClampsToDefault()
+    {
+        var path = WriteTempConfig("""{"MaxResponseBufferSizeBytes": 0}""");
+
+        var cfg = ServerConfig.Load(["--config", path]);
+
+        Assert.Equal(ServerConfig.DefaultMaxResponseBufferSizeBytes, cfg.MaxResponseBufferSizeBytes);
+    }
 }

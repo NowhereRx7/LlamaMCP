@@ -1,6 +1,6 @@
 # PLAN — LlamaMCP
 
-Status: **6 open tasks (T2–T7), none picked.** T1 complete: test-suite refactor split `E2EProtocolTests.cs` into `ProtocolSurfaceTests.cs` (protocol surface) + `JobLifecycleTests.cs` (start/result/cancel + telemetry); shared stub builders moved to `TestSupport.cs`. Last green: build + offline 92/92 (0.17.0). The Status line is a working snapshot, not a Process gate — update it when the queue state changes.
+Status: **5 open tasks (T3–T7), none picked.** T2 complete: backend response hardening — response-stream cap (`MaxResponseBufferSizeBytes`, default 64 MiB, clamped ≥1) + backend error-body propagation (`Backend error {code}: {body}`, 4 KiB truncation); 11 new unit tests (config clamping/binding + oversized-stream abort + error-body propagation). Last green: build + offline 103/103 (0.18.0). The Status line is a working snapshot, not a Process gate — update it when the queue state changes.
 - Offline (default, no backend needed): `dotnet test LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category!=Live"`
 - Live (needs reachable llama-server): `dotnet test LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category=Live"` — takes ~3.5 min; the backend is slow to answer, **not hung** when it looks idle.
 
@@ -32,7 +32,7 @@ Re-read checkpoints for this section live in `.roo\rules\plan.md` (task start, p
 ## Tasks
 
 - [x] **[T1] Test-suite refactor: split E2EProtocolTests by concern**
-- [-] **[T2] Robustness: SSE parser hardening + slot attribution under concurrency**
+- [x] **[T2] Robustness: SSE parser hardening + slot attribution under concurrency**
 - [ ] **[T3] Developer experience: graceful shutdown + config validation**
 - [ ] **[T4] Observability: structured logging and request tracing**
 - [ ] **[T5] Security: input sanitization and resource limits**
@@ -62,10 +62,10 @@ Audit decision — layout:
 
 Verified against current code: `LlamaClient.StreamChatCompletionAsync` already decodes via `StreamReader` + `ReadLineAsync(token)`, so split UTF-8 and partial lines are handled by the BCL — the original "parser hardening" premise is wrong. What is genuinely missing: no `MaxResponseContentBufferSize` on the shared `HttpClient` (unbounded memory on a hostile/runaway backend stream), and `EnsureSuccessStatusCode` throws a raw exception instead of surfacing the backend's error body. Slot attribution under `MaxJobs > 1` is a documented accepted baseline (DESIGN.md § Telemetry) — revisit only when concurrent jobs become a supported workflow, not speculatively.
 
-- [ ] Decide in DESIGN.md whether a response-size bound belongs here or with the input-limits work; record the decision in place. Working value under discussion: 64 MiB cap on the backend response stream. Reasoning: the SSE wire format multiplies token content by ~5-10x (JSON envelope per chunk), so 64 MiB covers a ~5-10M token generation — far beyond any realistic max_tokens; it bounds memory without ever firing in normal use. Configurable via appsettings if the decision lands here.
-- [ ] Cap the backend response stream in `LlamaClient` (buffer bound + explicit abort past the cap, surfaced as a failed job with clear error text).
-- [ ] Surface backend error bodies (non-success status) in the job's failure text instead of a bare status code.
-- [ ] Unit tests: oversized backend stream aborts; error body propagation.
+- [x] Decide in DESIGN.md whether a response-size bound belongs here or with the input-limits work; record the decision in place. Working value under discussion: 64 MiB cap on the backend response stream. Reasoning: the SSE wire format multiplies token content by ~5-10x (JSON envelope per chunk), so 64 MiB covers a ~5-10M token generation — far beyond any realistic max_tokens; it bounds memory without ever firing in normal use. Configurable via appsettings if the decision lands here.
+- [x] Cap the backend response stream in `LlamaClient` (buffer bound + explicit abort past the cap, surfaced as a failed job with clear error text).
+- [x] Surface backend error bodies (non-success status) in the job's failure text instead of a bare status code.
+- [x] Unit tests: oversized backend stream aborts; error body propagation.
 
 ### [T3] Developer experience: graceful shutdown + config validation
 

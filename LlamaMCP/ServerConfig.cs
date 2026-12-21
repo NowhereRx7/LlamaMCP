@@ -25,7 +25,15 @@ public sealed class ServerConfig
     public const int DefaultWaitTimeoutSeconds = 900;
     public const int DefaultMaxJobs = 1;
 
-    public ServerConfig(string baseUrl, string model, string logPath, string? toolDescription = null, int waitTimeoutSeconds = DefaultWaitTimeoutSeconds, int maxJobs = DefaultMaxJobs)
+    /// <summary>
+    /// Default bound on the backend completion response stream (bytes). The SSE wire
+    /// format multiplies token content ~5-10x (per-chunk JSON envelope), so 64 MiB
+    /// covers a ~5-10M token generation — far beyond any realistic max_tokens; it
+    /// bounds memory on a hostile/runaway backend without ever firing in normal use.
+    /// </summary>
+    public const long DefaultMaxResponseBufferSizeBytes = 64L * 1024 * 1024;
+
+    public ServerConfig(string baseUrl, string model, string logPath, string? toolDescription = null, int waitTimeoutSeconds = DefaultWaitTimeoutSeconds, int maxJobs = DefaultMaxJobs, long maxResponseBufferSizeBytes = DefaultMaxResponseBufferSizeBytes)
     {
         BaseUrl = baseUrl.TrimEnd('/');
         Model = model;
@@ -33,6 +41,7 @@ public sealed class ServerConfig
         ToolDescription = string.IsNullOrWhiteSpace(toolDescription) ? DefaultToolDescription : toolDescription.Trim();
         WaitTimeoutSeconds = waitTimeoutSeconds < 1 ? 1 : waitTimeoutSeconds;
         MaxJobs = maxJobs < 1 ? 1 : maxJobs;
+        MaxResponseBufferSizeBytes = maxResponseBufferSizeBytes < 1 ? DefaultMaxResponseBufferSizeBytes : maxResponseBufferSizeBytes;
     }
 
     /// <summary>Root URL of the llama-server / OpenAI-compatible API (no trailing slash).</summary>
@@ -59,6 +68,13 @@ public sealed class ServerConfig
     /// original single-in-flight behavior.
     /// </summary>
     public int MaxJobs { get; }
+
+    /// <summary>
+    /// Byte bound on the backend completion response stream. Values below 1 fall back
+    /// to the 64 MiB default (clamped in the constructor) — a zero/negative bound would
+    /// abort every completion, so it is treated as "not configured" rather than an error.
+    /// </summary>
+    public long MaxResponseBufferSizeBytes { get; }
 
     /// <summary>Default configuration file location: <c>appsettings.json</c> beside the executable.</summary>
     public static string DefaultConfigPath => Path.Combine(AppContext.BaseDirectory, "appsettings.json");
@@ -122,7 +138,8 @@ public sealed class ServerConfig
             ResolveLogPath(Pick(file.LogPath, DefaultLogPath), baseDir),
             Pick(file.ToolDescription, DefaultToolDescription),
             file.WaitTimeoutSeconds ?? DefaultWaitTimeoutSeconds,
-            file.MaxJobs ?? DefaultMaxJobs);
+            file.MaxJobs ?? DefaultMaxJobs,
+            file.MaxResponseBufferSizeBytes ?? DefaultMaxResponseBufferSizeBytes);
     }
 
     private sealed class ConfigFile
@@ -133,6 +150,7 @@ public sealed class ServerConfig
         public string? ToolDescription { get; set; }
         public int? WaitTimeoutSeconds { get; set; }
         public int? MaxJobs { get; set; }
+        public long? MaxResponseBufferSizeBytes { get; set; }
     }
 
     private static ConfigFile ReadFile(string path)

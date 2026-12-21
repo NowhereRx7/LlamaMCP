@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text;
 using System.Text.Json.Nodes;
 using LlamaMCP;
 
@@ -762,5 +763,69 @@ public sealed class JobLifecycleTests
         var recent = TestSupport.ResultPayload(Assert.Single(TestSupport.ParseLines(stdout).Skip(total + 2)));
         Assert.Equal("completed", recent["status"]!.GetValue<string>());
         Assert.Equal("42 is the answer.", recent["output"]!.GetValue<string>());
+    }
+
+    // ---------- T2: backend response hardening (LlamaClient) ----------
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task Start_OversizedCompletionStream_FailsWithLimitNamedInError()
+    {
+        // docs/DESIGN.md § Response-buffer bound: the client caps the backend
+        // completion response stream at MaxResponseBufferSizeBytes. The stub
+        // streams far more bytes than the configured limit; the job must settle
+        // "failed" with the configured bound named in the error payload.
+        var limit = 1024L; // bytes — far below the oversized stream below
+        var oversized = new string('x', 256 * 1024); // 256 KiB of filler bytes
+        var stub = new StubHttpMessageHandler(request =>
+            request.RequestUri?.AbsolutePath == "/v1/chat/completions"
+                ? new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StreamContent(new MemoryStream(Encoding.UTF8.GetBytes(oversized)))
+                }
+                : TestSupport.Ok());
+        var progress = new InMemoryProgressLogger();
+        var stdout = new StringWriter();
+        using var server = new McpServer(
+            TestSupport.TestConfig(maxResponseBufferSizeBytes: limit),
+            progress, stub, stdout);
+        server.SlotsPollInterval = TimeSpan.FromMilliseconds(25);
+
+        var jobId = await TestSupport.StartJobAsync(server, stdout);
+
+        TestSupport.WaitFor(() => server.GetJobStatus(jobId) == "failed", TimeSpan.FromSeconds(10));
+        await server.HandleLineAsync(TestSupport.MakeToolsCall(2, new JsonObject { ["job_id"] = jobId }, toolName: McpServer.ResultToolName));
+        var failed = TestSupport.ResultPayload(Assert.Single(TestSupport.ParseLines(stdout).Skip(1)));
+        Assert.Equal("failed", failed["status"]!.GetValue<string>());
+        Assert.Contains(limit.ToString("N0"), failed["error"]!.GetValue<string>());
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task Start_BackendErrorBody_IsPropagatedToJobError()
+    {
+        // docs/DESIGN.md § Error-body propagation: a non-success completion status
+        // carries the backend's error body into the job's failure text, so the
+        // caller sees what the backend actually said, not a bare status code.
+        var stub = new StubHttpMessageHandler(request =>
+            request.RequestUri?.AbsolutePath == "/v1/chat/completions"
+                ? new HttpResponseMessage(HttpStatusCode.BadRequest)
+                {
+                    Content = new StringContent("{\"error\":{\"message\":\"context length exceeded\"}}")
+                }
+                : TestSupport.Ok());
+        var progress = new InMemoryProgressLogger();
+        using var server = TestSupport.NewServer(stub, progress, out var stdout);
+        server.SlotsPollInterval = TimeSpan.FromMilliseconds(25);
+
+        var jobId = await TestSupport.StartJobAsync(server, stdout);
+
+        TestSupport.WaitFor(() => server.GetJobStatus(jobId) == "failed", TimeSpan.FromSeconds(10));
+        await server.HandleLineAsync(TestSupport.MakeToolsCall(2, new JsonObject { ["job_id"] = jobId }, toolName: McpServer.ResultToolName));
+        var failed = TestSupport.ResultPayload(Assert.Single(TestSupport.ParseLines(stdout).Skip(1)));
+        Assert.Equal("failed", failed["status"]!.GetValue<string>());
+        var error = failed["error"]!.GetValue<string>();
+        Assert.Contains("400", error); // the status code is still named
+        Assert.Contains("context length exceeded", error); // and the backend's own message
     }
 }

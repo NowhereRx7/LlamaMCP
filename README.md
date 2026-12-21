@@ -40,7 +40,8 @@ Sample `appsettings.json` (shipped in `LlamaMCP\appsettings.json` and copied nex
   "LogPath": "status.log",
   "ToolDescription": "Delegate a complex or time-consuming prompt to a secondary LLM server. Runs asynchronously in the background.",
   "WaitTimeoutSeconds": 900,
-  "MaxJobs": 1
+  "MaxJobs": 1,
+  "MaxResponseBufferSizeBytes": 67108864
 }
 ```
 
@@ -52,6 +53,7 @@ Sample `appsettings.json` (shipped in `LlamaMCP\appsettings.json` and copied nex
 | `ToolDescription` | Generic built-in text (see sample above) | Description advertised for the async `start` tool in `tools/list`. Blank or omitted falls back to the built-in default; values are trimmed. |
 | `WaitTimeoutSeconds` | `900` | Maximum seconds `result(wait=true)` blocks waiting for the in-flight job. Clamped to a minimum of `1`. |
 | `MaxJobs` | `1` | Maximum number of concurrent (non-terminal) generations admitted at once. A `start` at capacity is rejected (never queued). Clamped to a minimum of `1`. |
+| `MaxResponseBufferSizeBytes` | `67108864` (64 MiB) | Byte bound on the backend completion response stream. A stream exceeding the bound aborts the generation (the job settles `failed` with the bound named in the error). Clamped: values below 1 fall back to the 64 MiB default. |
 
 To point at a remote host, just edit `BaseUrl`/`Model` — e.g. `"BaseUrl": "http://my-server:8080"`, `"Model": "deepseek-v4.1-flash"`.
 
