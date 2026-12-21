@@ -1,6 +1,6 @@
 # PLAN — LlamaMCP
 
-Status: **1 open task (T17):** docs sync + final validation. Last green: build + offline 86/86 (0.15.0); Live 3/3 last verified at 0.12.0. The Status line is a working snapshot, not a Process gate — update it when the queue state changes.
+Status: **0 open tasks.** Queue empty — next work item is a new task line (or the T11–T16 group fold). Last green: build + offline 86/86 + Live 3/3 (0.15.0). The Status line is a working snapshot, not a Process gate — update it when the queue state changes.
 - Offline (default, no backend needed): `dotnet test LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category!=Live"`
 - Live (needs reachable llama-server): `dotnet test LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category=Live"` — takes ~3.5 min; the backend is slow to answer, **not hung** when it looks idle.
 
@@ -38,7 +38,7 @@ Re-read checkpoints for this section live in `.roo\rules\plan.md` (task start, p
 - [x] **[T14] Self-contained `GenerationJob` + `LlamaClient`**
 - [x] **[T15] Job registry: cancel semantics, concurrent dispatch, retention**
 - [x] **[T16] `McpServer.cs` decomposition**
-- [-] **[T17] Docs sync + final validation**
+- [x] **[T17] Docs sync + final validation**
 
 ## Details
 
@@ -83,12 +83,13 @@ Requirement: one job owns ALL of its llama-server communications, monitoring, st
 
 ### [T17] Docs sync + final validation
 - [x] Documentation consistency pass: verified README (MaxJobs, cancel job_id, retention 64), DESIGN.md (open questions tracked), DEVELOPMENT.md (layout table matches code); all gaps filled or confirmed absent.
-- [x] Final validation: `dotnet build` + offline tests; ask before Live tests.
+- [x] Final validation: `dotnet build` green; offline 86/86; Live 3/3 (first two attempts hit transient backend state — an orphaned slot task stuck at zero progress — cleared on retry).
 
 ## Open follow-ups (not blocking)
 
 ## History
 
+- **Docs sync + final validation (0.16.0)** — documentation consistency pass: README verified to cover `MaxJobs` (admission, busy rejection, retention cap of 64), cancel's optional `job_id` (targeted vs cancel-all), and the async feedback paths; `docs/DESIGN.md` open questions confirmed tracked in place; `docs/DEVELOPMENT.md` layout table matches the post-decomposition file set (`JsonRpc.cs`, `ToolSchemas.cs`). Final validation green: build clean, offline 86/86, Live 3/3 (two transient backend stalls — an orphaned slot task stuck at zero progress — cleared on retry; no code change involved).
 - **KV-cache-aware prefill progress reporting (DONE)** — `SlotsTracker.cs` extracts `n_prompt_tokens_cache` (`next_token[0]` → root slot, else latched initial `n_past` per `id_task`) into `SlotTelemetry.Cached` via `TryGetCachedCount`/`ResolveCachedTokens`; `McpServer.LogSlotsTelemetryAsync` folds it into the prefill line (`effective = min(total, cached + processed)`, appending `(cached: N)`); coverage in `SlotsTrackerTests.cs` + one E2E test. Offline 76/76.
 - **Async 3-tool MCP contract (T1–T10, DONE)** — `tools/list` serves exactly `start`/`result`/`cancel`; `ServerConfig` gained `ToolDescription`/`WaitTimeoutSeconds`; per-job `CancellationTokenSource` on `JobState` plus a cancel signal in the `result` `WhenAny`; README documents the flow. Offline 71/71, Live 3/3 green.
 - **Multi-slot `/slots` polling + live telemetry (DONE)** — `SlotsTracker.cs` (T0 baseline diffing, single-slot fast path, `id_task` latching, prompt-distance tiebreak) drives `McpServer.FormatGeneratedLine` → `generated: N tokens (mm:ss[, R.R tok/s])`; coverage in `SlotsTrackerTests.cs` + two E2E telemetry tests.
