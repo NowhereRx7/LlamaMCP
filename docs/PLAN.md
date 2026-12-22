@@ -34,7 +34,7 @@ Re-read checkpoints for this section live in `.roo\rules\plan.md` (task start, p
 - [x] **[T1] Test-suite refactor: split E2EProtocolTests by concern**
 - [x] **[T2] Robustness: SSE parser hardening + slot attribution under concurrency**
 - [x] **[T3] Developer experience: graceful shutdown + config validation**
-- [ ] **[T4] Observability: structured logging and request tracing**
+- [-] **[T4] Observability: structured logging and request tracing**
 - [ ] **[T5] Security: input sanitization and resource limits**
 - [ ] **[T6] MCP client config generation (`gen_mcp`)**
 - [ ] **[T7] MCP client config editing (`add_mcp` / `remove_mcp`)** — unscoped placeholder; design decisions live in the task
