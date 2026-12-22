@@ -1,6 +1,6 @@
 # PLAN — LlamaMCP
 
-Status: **2 open tasks (T6–T7); T5 complete.** T5: input bounds shipped in 0.21.0 (line cap → -32000, prompt/context caps → isError); offline 118/118. The Status line is a working snapshot, not a Process gate — update it when the queue state changes.
+Status: **1 open task (T7); T6 complete.** T6: `--gen_mcp` client-config snippet generation shipped in 0.22.0 (zoo/cline/roo registry, stdout-pure snippet); offline 133/133. The Status line is a working snapshot, not a Process gate — update it when the queue state changes.
 - Offline (default, no backend needed): `dotnet test LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category!=Live"`
 - Live (needs reachable llama-server): `dotnet test LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category=Live"` — takes ~3.5 min; the backend is slow to answer, **not hung** when it looks idle.
 
@@ -36,7 +36,7 @@ Re-read checkpoints for this section live in `.roo\rules\plan.md` (task start, p
 - [x] **[T3] Developer experience: graceful shutdown + config validation**
 - [x] **[T4] Observability: structured logging and request tracing**
 - [x] **[T5] Security: input sanitization and resource limits**
-- [-] **[T6] MCP client config generation (`gen_mcp`)**
+- [x] **[T6] MCP client config generation (`gen_mcp`)**
 - [ ] **[T7] MCP client config editing (`add_mcp` / `remove_mcp`)** — unscoped placeholder; design decisions live in the task
 - [x] **[T8] Spec conformance: progress notifications + protocol version negotiation**
 
@@ -104,10 +104,10 @@ Shape (Zoo/Cline/Roo share the stdio shape; verify each client's exact schema du
 - Output: pretty-printed JSON to **stdout** (the paste surface), nothing else on stdout; a one-line confirmation to stderr. Exit 0.
 
 Sub-tasks:
-- [-] Implement argument parsing in `Program.cs` (or a small new class per convention): detect `--gen_mcp`, resolve client name case-insensitively, print snippet, exit before `ServerConfig.Load`/`McpServer` wiring.
-- [ ] Client registry: Cline, Roo, Zoo (shape per client; Roo's global MCP location is recorded in T7 — verify its JSON schema/shape matches; decide the `mcpServers` key name). Unknown client → clear error listing supported names, non-zero exit.
-- [ ] Unit tests: snippet shape per client, case-insensitivity, unknown client error, stdout purity (no banner/progress lines).
-- [ ] Docs: README (usage + per-client paste location), DEVELOPMENT.md if protocol/layout notes apply.
+- [x] Implement argument parsing in `Program.cs` (or a small new class per convention): detect `--gen_mcp`, resolve client name case-insensitively, print snippet, exit before `ServerConfig.Load`/`McpServer` wiring.
+- [x] Client registry: Cline, Roo, Zoo (shape per client; Roo's global MCP location is recorded in T7 — verify its JSON schema/shape matches; decide the `mcpServers` key name). Unknown client → clear error listing supported names, non-zero exit. Verified during implementation: Zoo extras are `disabled`/`alwaysAllow`, Cline's are `disabled`/`autoApprove` (confirmed against live config files); Roo's schema is unverified on this machine, so it gets the base shape only. Key name: `llama-deep-reasoner` (matches the README's manual registration example).
+- [x] Unit tests: snippet shape per client, case-insensitivity, unknown client error, stdout purity (no banner/progress lines).
+- [x] Docs: README (usage + per-client paste location), DEVELOPMENT.md if protocol/layout notes apply.
 
 ### [T7] MCP client config editing (`add_mcp` / `remove_mcp`)
 

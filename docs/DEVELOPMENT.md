@@ -43,6 +43,7 @@ Live-backend constraints (see `DESIGN.md` § Testing strategy): keep Live payloa
 |---|---|
 | `Program.cs` | Entry point: wires config, logger, HTTP, concurrent stdio loop (each request line is dispatched as its own task). Shutdown is drain-not-cancel: Ctrl+C (`Console.CancelKeyPress`) or process termination (`AppDomain.ProcessExit`) starts a bounded drain of in-flight handlers, bounded by `WaitTimeoutSeconds`; exit 0 either way. |
 | `ServerConfig.cs` | JSON-file configuration (`appsettings.json` + CLI override) with generic llama-server defaults. |
+| `McpClientSnippet.cs` | `--gen_mcp <client>` snippet generator: pretty-printed `mcpServers` registration JSON per client (Zoo/Cline/Roo), case-insensitive client resolution, unknown-client error. Pure string shaping — no writers, so stdout stays pure. |
 | `appsettings.json` | Shipped default settings; copied next to the published exe. |
 | `LlamaClient.cs` | Every HTTP interaction with the backend: health pre-check (`GET /health`), `/slots` snapshot + polling `GET`, and the streaming SSE `POST /v1/chat/completions`. One shared instance serves all jobs (HttpClient is thread-safe); the injected handler makes it mockable in tests. |
 | `McpServer.cs` | Thin protocol dispatch: MCP method routing, tool name → handler, tool argument handling, and the stdout write gate. Delegates envelope construction to `JsonRpc.cs`, tool schemas to `ToolSchemas.cs`, job state to `GenerationJob`/`JobRegistry`. |
@@ -59,6 +60,7 @@ Live-backend constraints (see `DESIGN.md` § Testing strategy): keep Live payloa
 | `LlamaMCP.Tests\TestSupport.cs` | Shared test helpers: protocol line parsing, wait-for-poll, backend stub builders (streaming/gated SSE, test config), `SlotActivityWatcher`. |
 | `LlamaMCP.Tests\LiveServerTests.cs` | Live tests against a real reachable backend. |
 | `LlamaMCP.Tests\ServerConfigTests.cs` | Config loading/override tests. |
+| `LlamaMCP.Tests\McpClientSnippetTests.cs` | Offline tests for the `--gen_mcp` snippet generator: per-client shape, case-insensitivity, unknown-client error, stdout purity. |
 | `LlamaMCP.Tests\ShutdownTests.cs` | Offline tests pinning the drain-not-cancel shutdown contract: an in-flight job settles on its own terms (no force-cancel) and a blocking result wait unblocks on job settlement. |
 | `LlamaMCP.Tests\SlotsTrackerTests.cs` | Slot attribution/telemetry tests. |
 | `LlamaMCP.Tests\ObservabilityTests.cs` | Offline tests for the structured request tracer: request-id↔job-id correlation lines on stderr, stdout purity. |

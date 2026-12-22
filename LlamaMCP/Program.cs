@@ -5,6 +5,50 @@
 // are appended to the configured LogPath, and the protocol logic lives in
 // McpServer so it stays unit-testable without a console.
 
+// --gen_mcp <client>: print the MCP client registration snippet for the named
+// client (case-insensitive) and exit. Runs before ServerConfig.Load — no config
+// file is read or required, no stdio loop or server is constructed. The snippet
+// is the paste surface: pretty-printed JSON on stdout and nothing else; the
+// one-line confirmation goes to stderr (stdout purity).
+if (TryFindGenMcpClient(args, out var genMcpClient))
+{
+    try
+    {
+        var snippet = McpClientSnippet.Generate(genMcpClient);
+        await Console.Out.WriteLineAsync(snippet);
+        await Console.Out.FlushAsync();
+        await Console.Error.WriteLineAsync($"LlamaMCP: generated MCP client registration snippet for '{genMcpClient}' (key '{McpClientSnippet.ServerKey}') — paste the stdout JSON into your client's MCP settings.");
+    }
+    catch (McpClientSnippetException ex)
+    {
+        await Console.Error.WriteLineAsync($"LlamaMCP: {ex.Message}");
+        return 1;
+    }
+
+    return 0;
+}
+
+static bool TryFindGenMcpClient(string[] args, out string client)
+{
+    for (var i = 0; i < args.Length; i++)
+    {
+        if (args[i].Equals("--gen_mcp", StringComparison.OrdinalIgnoreCase))
+        {
+            if (++i >= args.Length)
+            {
+                client = string.Empty;
+                return false; // missing value: fall through to the stdio server path
+            }
+
+            client = args[i];
+            return true;
+        }
+    }
+
+    client = string.Empty;
+    return false;
+}
+
 ServerConfig config;
 try
 {

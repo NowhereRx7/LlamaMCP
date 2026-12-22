@@ -78,6 +78,25 @@ If an explicitly requested config file is missing or unparseable, `LlamaMCP` wri
 
 ## MCP client registration
 
+`LlamaMCP.exe --gen_mcp <client>` prints a ready-made registration snippet for a supported MCP client (`zoo`, `cline`, `roo` — case-insensitive) and exits. The snippet is pretty-printed JSON on **stdout** (nothing else — no banner, no progress lines), with a one-line confirmation on stderr; an unsupported client name is a clear stderr error listing the supported names and exits non-zero. No config file is read or required for this mode.
+
+```powershell
+LlamaMCP.exe --gen_mcp cline
+```
+
+Paste the stdout JSON into the client's MCP settings (merge it into the existing `mcpServers` object):
+
+| Client | Config file |
+|---|---|
+| Zoo (`zoocodeorganization.zoo-code`) | `%APPDATA%\Code\User\globalStorage\ZooCodeOrganization.zoo-code\settings\mcp_settings.json` |
+| Cline | `%USERPROFILE%\.cline\data\settings\cline_mcp_settings.json` (CLI) or `%APPDATA%\Code\User\globalStorage\saoudrizwan.claude-dev\settings\cline_mcp_settings.json` (VS Code extension) |
+| Roo (`rooveterinaryinc.roo-cline`) | `%APPDATA%\Code\User\globalStorage\rooveterinaryinc.roo-cline\settings\mcp_settings.json` |
+
+The snippet's `command` is the running exe's own path, so generate it from the exe you intend to register (`publish\LlamaMCP.exe` for a published install). The snippet seeds `disabled: false` and an allow-list of the three tools (`start`/`result`/`cancel`) where the client's schema supports it (Zoo: `alwaysAllow`, Cline: `autoApprove`); Roo gets the base `command`/`args`/`env` shape only. Add `"args": ["--config", "D:\\custom\\config.json"]` if you want the server to read a config file elsewhere.
+
+<details>
+<summary>Manual registration (or for clients not covered by <code>--gen_mcp</code>)</summary>
+
 Add to your Cline MCP settings (`cline_mcp_settings.json`):
 
 ```json
@@ -97,6 +116,8 @@ Add to your Cline MCP settings (`cline_mcp_settings.json`):
 Point `command` at the absolute path to your clone's exe — the MCP client launches it directly, so this is the one machine-specific value in these docs (every other path is repo-root-relative). With a custom config file, set `"args": ["--config", "D:\\custom\\config.json"]`. With the default registration above, `LlamaMCP.exe` reads the `appsettings.json` shipped next to it (by `dotnet publish`).
 
 `timeout: 900` (seconds) accommodates long deep-reasoning generations; progress notifications keep the client alive meanwhile.
+
+</details>
 
 ## Tools
 
