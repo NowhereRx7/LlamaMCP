@@ -59,6 +59,7 @@ public sealed class McpServer : IDisposable
     private readonly IProgressLogger _progress;
     private readonly LlamaClient _client;
     private readonly TextWriter _stdout;
+    private readonly RequestTracer _tracer;
     private readonly SemaphoreSlim _stdoutGate = new(1, 1);
     private bool _disposed;
 
@@ -87,13 +88,14 @@ public sealed class McpServer : IDisposable
 
     private TimeSpan _slotsPollInterval = TimeSpan.FromSeconds(3);
 
-    public McpServer(ServerConfig config, IProgressLogger progress, HttpMessageHandler httpHandler, TextWriter? stdout = null)
+    public McpServer(ServerConfig config, IProgressLogger progress, HttpMessageHandler httpHandler, TextWriter? stdout = null, TextWriter? stderr = null)
     {
         _config = config;
         _progress = progress;
         _client = new LlamaClient(config, httpHandler);
         _registry = new JobRegistry(config.MaxJobs);
         _stdout = stdout ?? Console.Out;
+        _tracer = new RequestTracer(stderr ?? Console.Error);
     }
 
     /// <summary>Processes one newline-delimited JSON-RPC request/notification from the client.</summary>
@@ -126,6 +128,17 @@ public sealed class McpServer : IDisposable
         var method = body["method"]?.GetValue<string>();
         var id = body["id"] as JsonNode;
 
+        // Observability: one trace line per request on stderr, correlating the
+        // JSON-RPC request id with the tool/job it touched (docs/DESIGN.md
+        // § Observability). The id is rendered through its wire shape so the log
+        // line and the response envelope never diverge. tools/call is traced by
+        // its handlers (they carry the job-id correlation); everything else here.
+        var requestId = JsonRpc.IdToString(id);
+        if (!string.Equals(method, "tools/call", StringComparison.Ordinal))
+        {
+            _tracer.Trace(method ?? "?", requestId);
+        }
+
         switch (method)
         {
             case "initialize":
@@ -139,7 +152,7 @@ public sealed class McpServer : IDisposable
                 await WriteAsync(JsonRpc.Response(id, ToolsListResult())).ConfigureAwait(false);
                 break;
             case "tools/call":
-                await ExecuteToolCallAsync(id, body["params"] as JsonObject).ConfigureAwait(false);
+                await ExecuteToolCallAsync(id, body["params"] as JsonObject, requestId).ConfigureAwait(false);
                 break;
             default:
                 if (id is not null)
@@ -182,26 +195,26 @@ public sealed class McpServer : IDisposable
         ["tools"] = new JsonArray(ToolSchemas.Start(_config.ToolDescription), ToolSchemas.Result(), ToolSchemas.Cancel())
     };
 
-    private async Task ExecuteToolCallAsync(JsonNode? id, JsonNode? paramsNode)
+    private async Task ExecuteToolCallAsync(JsonNode? id, JsonNode? paramsNode, string? requestId)
     {
         var p = paramsNode as JsonObject;
         var name = p?["name"]?.GetValue<string>();
 
         if (string.Equals(name, StartToolName, StringComparison.Ordinal))
         {
-            await HandleStartAsync(id, p).ConfigureAwait(false);
+            await HandleStartAsync(id, p, requestId).ConfigureAwait(false);
             return;
         }
 
         if (string.Equals(name, ResultToolName, StringComparison.Ordinal))
         {
-            await HandleResultAsync(id, p).ConfigureAwait(false);
+            await HandleResultAsync(id, p, requestId).ConfigureAwait(false);
             return;
         }
 
         if (string.Equals(name, CancelToolName, StringComparison.Ordinal))
         {
-            await HandleCancelAsync(id, p).ConfigureAwait(false);
+            await HandleCancelAsync(id, p, requestId).ConfigureAwait(false);
             return;
         }
 
@@ -219,11 +232,12 @@ public sealed class McpServer : IDisposable
     /// <c>result</c> tool (the <see cref="GetJobStatus"/>/<see cref="GetJobOutput"/>
     /// seams remain for tests).
     /// </summary>
-    private async Task HandleStartAsync(JsonNode? id, JsonObject? p)
+    private async Task HandleStartAsync(JsonNode? id, JsonObject? p, string? requestId)
     {
         var prompt = p?["arguments"]?["prompt"]?.GetValue<string>();
         if (string.IsNullOrWhiteSpace(prompt))
         {
+            _tracer.Trace("tools/call", requestId, tool: StartToolName, isError: true);
             await WriteAsync(JsonRpc.ToolResult(id, "Missing required argument 'prompt'.", isError: true)).ConfigureAwait(false);
             return;
         }
@@ -234,6 +248,7 @@ public sealed class McpServer : IDisposable
         var busyMessage = _registry.Register(job);
         if (busyMessage is not null)
         {
+            _tracer.Trace("tools/call", requestId, tool: StartToolName, isError: true);
             await WriteAsync(JsonRpc.ToolResult(id, busyMessage, isError: true)).ConfigureAwait(false);
             return;
         }
@@ -243,6 +258,7 @@ public sealed class McpServer : IDisposable
         if (healthError is not null)
         {
             _registry.Release(job.Id);
+            _tracer.Trace("tools/call", requestId, tool: StartToolName, isError: true);
             await WriteAsync(JsonRpc.ToolResult(id, healthError, isError: true)).ConfigureAwait(false);
             return;
         }
@@ -270,6 +286,9 @@ public sealed class McpServer : IDisposable
             ["job_id"] = job.Id,
             ["next_action"] = $"Call result with job_id {job.Id} (wait=true blocks until the generation finishes)."
         };
+        // Observability: the admitted job id is correlated with the request id here,
+        // the only point where both exist together (docs/DESIGN.md § Observability).
+        _tracer.Trace("tools/call", requestId, tool: StartToolName, jobId: job.Id, isError: false);
         await WriteAsync(JsonRpc.ToolResult(id, payload.ToJsonString(), isError: false)).ConfigureAwait(false);
     }
 
@@ -281,11 +300,12 @@ public sealed class McpServer : IDisposable
     /// <see cref="ServerConfig.WaitTimeoutSeconds"/> elapses (<c>wait=true</c>).
     /// Payloads carry live telemetry via the job's result snapshot.
     /// </summary>
-    private async Task HandleResultAsync(JsonNode? id, JsonObject? p)
+    private async Task HandleResultAsync(JsonNode? id, JsonObject? p, string? requestId)
     {
         var jobId = p?["arguments"]?["job_id"]?.GetValue<string>();
         if (string.IsNullOrWhiteSpace(jobId))
         {
+            _tracer.Trace("tools/call", requestId, tool: ResultToolName, isError: true);
             await WriteAsync(JsonRpc.ToolResult(id, "Missing required argument 'job_id'.", isError: true)).ConfigureAwait(false);
             return;
         }
@@ -294,6 +314,7 @@ public sealed class McpServer : IDisposable
 
         if (job is null)
         {
+            _tracer.Trace("tools/call", requestId, tool: ResultToolName, jobId: jobId, isError: true);
             await WriteAsync(JsonRpc.ToolResult(id, $"Unknown job_id: {jobId}", isError: true)).ConfigureAwait(false);
             return;
         }
@@ -327,6 +348,7 @@ public sealed class McpServer : IDisposable
         }
 
         var snapshot = job.TakeResultSnapshot(timedOut);
+        _tracer.Trace("tools/call", requestId, tool: ResultToolName, jobId: job.Id, isError: timedOut);
         await WriteAsync(JsonRpc.ToolResult(id, snapshot.ToJsonString(), isError: timedOut)).ConfigureAwait(false);
     }
 
@@ -341,7 +363,7 @@ public sealed class McpServer : IDisposable
     /// a repeated <c>cancel(job_id)</c> while the cancellation is still settling is
     /// an idempotent success.
     /// </summary>
-    private async Task HandleCancelAsync(JsonNode? id, JsonObject? p)
+    private async Task HandleCancelAsync(JsonNode? id, JsonObject? p, string? requestId)
     {
         var jobId = p?["arguments"]?["job_id"]?.GetValue<string>();
         List<GenerationJob> cancelled;
@@ -350,6 +372,7 @@ public sealed class McpServer : IDisposable
             var job = _registry.TryCancel(jobId);
             if (job is null)
             {
+                _tracer.Trace("tools/call", requestId, tool: CancelToolName, jobId: jobId, isError: true);
                 await WriteAsync(JsonRpc.ToolResult(id, $"Unknown job_id: {jobId}", isError: true)).ConfigureAwait(false);
                 return;
             }
@@ -363,6 +386,7 @@ public sealed class McpServer : IDisposable
 
         if (cancelled.Count == 0)
         {
+            _tracer.Trace("tools/call", requestId, tool: CancelToolName, isError: true);
             await WriteAsync(JsonRpc.ToolResult(id, NoInFlightMessage, isError: true)).ConfigureAwait(false);
             return;
         }
@@ -372,6 +396,7 @@ public sealed class McpServer : IDisposable
             ["status"] = "cancelled",
             ["job_ids"] = new JsonArray(cancelled.Select(job => (JsonNode)JsonValue.Create(job.Id)).ToArray())
         };
+        _tracer.Trace("tools/call", requestId, tool: CancelToolName, jobId: string.Join(",", cancelled.Select(job => job.Id)), isError: false);
         await WriteAsync(JsonRpc.ToolResult(id, payload.ToJsonString(), isError: false)).ConfigureAwait(false);
     }
 

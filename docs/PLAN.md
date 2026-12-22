@@ -1,6 +1,6 @@
 # PLAN — LlamaMCP
 
-Status: **4 open tasks (T4–T7), none picked.** T3 complete: developer experience — graceful shutdown (drain-not-cancel on Ctrl+C/SIGINT/process-termination, bounded by `WaitTimeoutSeconds`, exit 0) + config-validation contract recorded (clamp, never reject); 2 new unit tests pin the drain-not-cancel semantic contract. Last green: build + offline 105/105 (0.19.0). The Status line is a working snapshot, not a Process gate — update it when the queue state changes.
+Status: **4 open tasks (T4–T7); T4 in progress.** T4: observability — request-id↔job-id correlation adopted (BCL-only stderr tracer, one line per request); 6 new offline tests pin the trace shape + stdout purity. Last green: build + offline 111/111 (0.20.0). The Status line is a working snapshot, not a Process gate — update it when the queue state changes.
 - Offline (default, no backend needed): `dotnet test LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category!=Live"`
 - Live (needs reachable llama-server): `dotnet test LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category=Live"` — takes ~3.5 min; the backend is slow to answer, **not hung** when it looks idle.
 
@@ -34,7 +34,7 @@ Re-read checkpoints for this section live in `.roo\rules\plan.md` (task start, p
 - [x] **[T1] Test-suite refactor: split E2EProtocolTests by concern**
 - [x] **[T2] Robustness: SSE parser hardening + slot attribution under concurrency**
 - [x] **[T3] Developer experience: graceful shutdown + config validation**
-- [-] **[T4] Observability: structured logging and request tracing**
+- [x] **[T4] Observability: structured logging and request tracing**
 - [ ] **[T5] Security: input sanitization and resource limits**
 - [ ] **[T6] MCP client config generation (`gen_mcp`)**
 - [ ] **[T7] MCP client config editing (`add_mcp` / `remove_mcp`)** — unscoped placeholder; design decisions live in the task
@@ -81,9 +81,9 @@ Verified against current code: `Program.cs` drains in-flight handlers on EOF, bu
 
 Current feedback surface is deliberate (DESIGN.md § Progress & feedback reporting): `status.log` progress lines + stderr banner only. JSON-RPC request ids are not correlated with job ids anywhere in the log surface. Note the zero-dependency constraint (DESIGN.md § Dependencies) — any structured logger must stay BCL-only.
 
-- [ ] Decide whether request-id↔job-id correlation earns its complexity for the stdio client model; record in DESIGN.md.
-- [ ] If adopted: add correlation at the `McpServer` dispatch seam (BCL-only logging), keeping the stdio-hygiene rule (stderr only).
-- [ ] Docs: log format in DEVELOPMENT.md; rationale in DESIGN.md.
+- [x] Decide whether request-id↔job-id correlation earns its complexity for the stdio client model; record in DESIGN.md.
+- [x] If adopted: add correlation at the `McpServer` dispatch seam (BCL-only logging), keeping the stdio-hygiene rule (stderr only).
+- [x] Docs: log format in DEVELOPMENT.md; rationale in DESIGN.md.
 
 ### [T5] Security: input sanitization and resource limits
 

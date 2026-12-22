@@ -57,4 +57,11 @@ internal static class JsonRpc
     /// through (notifications).
     /// </summary>
     public static JsonNode? CloneId(JsonNode? id) => id is null ? null : JsonNode.Parse(id.ToJsonString());
+
+    /// <summary>
+    /// Renders a request id node for log/trace lines: null for notifications,
+    /// the raw JSON text otherwise (e.g. <c>1</c>, <c>"abc"</c>). Kept here
+    /// so the id's wire shape and its log shape never diverge.
+    /// </summary>
+    public static string? IdToString(JsonNode? id) => id?.ToJsonString();
 }

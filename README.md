@@ -20,6 +20,7 @@ It uses **no third-party NuGet packages** — just the BCL (`System.Text.Json`, 
 - **Async job model** — `start` returns immediately with a `job_id` while the generation runs in the background; poll or block via `result`, abort via `cancel`. Up to `MaxJobs` generations run concurrently (default 1).
 - **Graceful degradation** — offline/503 health gate means the local agent is never blocked waiting on a dead remote.
 - **Progress visibility** — `status.log` + MCP progress notifications during long generations, including elapsed time (`mm:ss`) and live generation speed (`R.R tok/s`), correct under multi-slot `--parallel` backends.
+- **Request tracing** — every JSON-RPC request produces one timestamped `key=value` line on stderr correlating the request id with the tool and job it touched (`req_id`/`tool`/`job_id`/`result`), so a stuck call is traceable back to its job. Trace lines never touch stdout.
 - **SSE streaming** — token-by-token assembly of the remote reply.
 
 ## Requirements

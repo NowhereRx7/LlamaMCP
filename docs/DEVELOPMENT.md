@@ -21,7 +21,7 @@ The published executable is `publish\LlamaMCP.exe`. Publish-adjacent outputs (`p
 
 ## Test suite
 
-xUnit 2.9.3 + Microsoft.NET.Test.Sdk 17.14.1 (test-only); the app itself keeps zero third-party runtime dependencies (BCL only — see `DESIGN.md`). Tests split by concern: `ProtocolSurfaceTests.cs` (JSON-RPC/MCP protocol surface), `JobLifecycleTests.cs` (start/result/cancel async contract + /slots telemetry), `LiveServerTests.cs` (against a real backend). Tests split by `[Trait("Category", ...)]`:
+xUnit 2.9.3 + Microsoft.NET.Test.Sdk 17.14.1 (test-only); the app itself keeps zero third-party runtime dependencies (BCL only — see `DESIGN.md`). Tests split by concern: `ProtocolSurfaceTests.cs` (JSON-RPC/MCP protocol surface), `JobLifecycleTests.cs` (start/result/cancel async contract + /slots telemetry), `ObservabilityTests.cs` (request tracer: stderr trace lines, stdout purity), `LiveServerTests.cs` (against a real backend). Tests split by `[Trait("Category", ...)]`:
 
 - **Unit** (offline, deterministic — no backend needed):
 
@@ -52,6 +52,7 @@ Live-backend constraints (see `DESIGN.md` § Testing strategy): keep Live payloa
 | `JobRegistry.cs` | The id→job map: count-based admission (`MaxJobs`), cancel targeting, and settled-job retention (fixed cap, pruned at admission — see `DESIGN.md`). |
 | `SlotsTracker.cs` | Works out which `/slots` entry serves the current completion (single-slot fast path; multi-slot T0 diffing + `id_task` latching) and computes elapsed time / tokens-per-second telemetry. |
 | `ProgressLogger.cs` | Appends timestamped progress lines to the configured `LogPath`. |
+| `RequestTracer.cs` | Structured request tracer: one timestamped `key=value` line per dispatched request on stderr, correlating the JSON-RPC request id with the tool and job it touched (see `DESIGN.md` § Observability). |
 | `LlamaMCP.Tests\` | xUnit suite; `[Trait("Category", "Unit")]` offline vs `[Trait("Category", "Live")]` against a real backend. |
 | `LlamaMCP.Tests\ProtocolSurfaceTests.cs` | Offline JSON-RPC/MCP protocol-surface tests: handshake, `tools/list` shapes, transport-level error codes. |
 | `LlamaMCP.Tests\JobLifecycleTests.cs` | Offline start/result/cancel job-lifecycle E2E tests, including /slots progress telemetry, driving the real `McpServer` over a mocked transport. |
@@ -60,12 +61,14 @@ Live-backend constraints (see `DESIGN.md` § Testing strategy): keep Live payloa
 | `LlamaMCP.Tests\ServerConfigTests.cs` | Config loading/override tests. |
 | `LlamaMCP.Tests\ShutdownTests.cs` | Offline tests pinning the drain-not-cancel shutdown contract: an in-flight job settles on its own terms (no force-cancel) and a blocking result wait unblocks on job settlement. |
 | `LlamaMCP.Tests\SlotsTrackerTests.cs` | Slot attribution/telemetry tests. |
+| `LlamaMCP.Tests\ObservabilityTests.cs` | Offline tests for the structured request tracer: request-id↔job-id correlation lines on stderr, stdout purity. |
 
 ## Protocol details
 
 - JSON-RPC 2.0 over stdio, newline-delimited; MCP `serverInfo: { name: "LlamaMCP", version: <app version> }` — the app version is single-sourced from `<Version>` in `LlamaMCP.csproj` (`McpServer.ServerVersion` derives it at runtime; never hardcode a version string).
 - Protocol version negotiation: `initialize` echoes the client's requested `protocolVersion` when it is one of `McpServer.SupportedProtocolVersions` (`2024-11-05`, `2025-06-18`), otherwise responds with ours (`McpServer.ProtocolVersion`). The tools subset served here is shape-identical across those eras, so nothing else keys off the negotiated version.
 - `notifications/progress` follow the MCP spec shape: `progress` increases per notification; `total` is included only when the client supplied an explicit `max_tokens` (the only true completion bound), otherwise the key is omitted — never a hardcoded 0.
+- Request tracing (stderr, one line per request): `[ISO-8601 timestamp] request: method=... req_id=...` for non-tool methods; tool calls append `tool=... job_id=... result=ok|error`. Absent values render as `-`; the request id uses its wire shape so log lines and response envelopes never diverge. Trace lines never touch stdout.
 - Supports `initialize`, `notifications/initialized`, `tools/list`, `tools/call`; unknown methods get `-32601`.
 - A startup banner is written to stderr (never pollutes the stdio JSON channel).
 - LLM-friendly MCP spec index: `https://modelcontextprotocol.io/llms.txt` — fetch it (e.g. via curl) to discover protocol/extension pages before exploring; extensions (e.g. MCP Tasks) are opt-in and client-support-dependent — see `DESIGN.md` § Async job model for why LlamaMCP implements its own start/result/cancel job trio instead.
