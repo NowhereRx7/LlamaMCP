@@ -36,7 +36,7 @@ Re-read checkpoints for this section live in `.roo\rules\plan.md` (task start, p
 - [x] **[T3] Developer experience: graceful shutdown + config validation**
 - [x] **[T4] Observability: structured logging and request tracing**
 - [x] **[T5] Security: input sanitization and resource limits**
-- [ ] **[T6] MCP client config generation (`gen_mcp`)**
+- [-] **[T6] MCP client config generation (`gen_mcp`)**
 - [ ] **[T7] MCP client config editing (`add_mcp` / `remove_mcp`)** — unscoped placeholder; design decisions live in the task
 - [x] **[T8] Spec conformance: progress notifications + protocol version negotiation**
 
@@ -104,7 +104,7 @@ Shape (Zoo/Cline/Roo share the stdio shape; verify each client's exact schema du
 - Output: pretty-printed JSON to **stdout** (the paste surface), nothing else on stdout; a one-line confirmation to stderr. Exit 0.
 
 Sub-tasks:
-- [ ] Implement argument parsing in `Program.cs` (or a small new class per convention): detect `--gen_mcp`, resolve client name case-insensitively, print snippet, exit before `ServerConfig.Load`/`McpServer` wiring.
+- [-] Implement argument parsing in `Program.cs` (or a small new class per convention): detect `--gen_mcp`, resolve client name case-insensitively, print snippet, exit before `ServerConfig.Load`/`McpServer` wiring.
 - [ ] Client registry: Cline, Roo, Zoo (shape per client; Roo's global MCP location is recorded in T7 — verify its JSON schema/shape matches; decide the `mcpServers` key name). Unknown client → clear error listing supported names, non-zero exit.
 - [ ] Unit tests: snippet shape per client, case-insensitivity, unknown client error, stdout purity (no banner/progress lines).
 - [ ] Docs: README (usage + per-client paste location), DEVELOPMENT.md if protocol/layout notes apply.
