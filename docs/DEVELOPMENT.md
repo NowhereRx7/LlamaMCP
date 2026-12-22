@@ -41,7 +41,7 @@ Live-backend constraints (see `DESIGN.md` § Testing strategy): keep Live payloa
 
 | File | Role |
 |---|---|
-| `Program.cs` | Entry point: wires config, logger, HTTP, concurrent stdio loop (each request line is dispatched as its own task; EOF drains in-flight handlers). |
+| `Program.cs` | Entry point: wires config, logger, HTTP, concurrent stdio loop (each request line is dispatched as its own task). Shutdown is drain-not-cancel: Ctrl+C (`Console.CancelKeyPress`) or process termination (`AppDomain.ProcessExit`) starts a bounded drain of in-flight handlers, bounded by `WaitTimeoutSeconds`; exit 0 either way. |
 | `ServerConfig.cs` | JSON-file configuration (`appsettings.json` + CLI override) with generic llama-server defaults. |
 | `appsettings.json` | Shipped default settings; copied next to the published exe. |
 | `LlamaClient.cs` | Every HTTP interaction with the backend: health pre-check (`GET /health`), `/slots` snapshot + polling `GET`, and the streaming SSE `POST /v1/chat/completions`. One shared instance serves all jobs (HttpClient is thread-safe); the injected handler makes it mockable in tests. |
@@ -58,6 +58,7 @@ Live-backend constraints (see `DESIGN.md` § Testing strategy): keep Live payloa
 | `LlamaMCP.Tests\TestSupport.cs` | Shared test helpers: protocol line parsing, wait-for-poll, backend stub builders (streaming/gated SSE, test config), `SlotActivityWatcher`. |
 | `LlamaMCP.Tests\LiveServerTests.cs` | Live tests against a real reachable backend. |
 | `LlamaMCP.Tests\ServerConfigTests.cs` | Config loading/override tests. |
+| `LlamaMCP.Tests\ShutdownTests.cs` | Offline tests pinning the drain-not-cancel shutdown contract: an in-flight job settles on its own terms (no force-cancel) and a blocking result wait unblocks on job settlement. |
 | `LlamaMCP.Tests\SlotsTrackerTests.cs` | Slot attribution/telemetry tests. |
 
 ## Protocol details

@@ -21,6 +21,23 @@ using var server = new McpServer(config, progress, new SocketsHttpHandler(), Con
 
 await Console.Error.WriteLineAsync($"LlamaMCP {McpServer.ServerVersion} listening on stdio (model={config.Model}, base={config.BaseUrl})");
 
+// Shutdown contract (docs/DESIGN.md § Cancellation & job lifecycle): drain, not
+// cancel. A shutdown signal (Ctrl+C / SIGINT via Console.CancelKeyPress, or
+// process termination via AppDomain.ProcessExit) starts a bounded drain:
+// in-flight handlers and background generations keep running (each job owns
+// its own cancellation token — the server does not cancel them), and the
+// process exits once they settle or WaitTimeoutSeconds elapses, whichever
+// first. Exit code is 0 on both paths: the shutdown itself succeeded; any
+// abandoned work was abandoned by operator choice, not failed.
+var shutdownTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+Console.CancelKeyPress += (_, e) =>
+{
+    // Suppress the default kill behavior and start the bounded drain instead.
+    e.Cancel = true;
+    shutdownTcs.TrySetResult();
+};
+AppDomain.CurrentDomain.ProcessExit += (_, _) => shutdownTcs.TrySetResult();
+
 string? line;
 // Concurrent dispatch: each request line is handled on its own task, so a
 // blocking result(wait=true) call never stalls cancel/start (or any other
@@ -34,10 +51,28 @@ while ((line = await Console.In.ReadLineAsync()) is not null)
     var current = line; // per-iteration copy: the loop variable is shared
     pending.Add(server.HandleLineAsync(current));
     pending.RemoveAll(static task => task.IsCompleted);
+
+    // A shutdown signal arrived while reading: stop accepting new lines and
+    // fall through to the bounded drain.
+    if (shutdownTcs.Task.IsCompleted)
+    {
+        break;
+    }
 }
 
-// stdin closed (EOF): drain the in-flight handlers before exiting — the old
-// sequential loop finished the current call before seeing EOF, too.
-await Task.WhenAll(pending);
+// Drain: wait for the in-flight handlers, bounded by WaitTimeoutSeconds so a
+// hung backend cannot wedge shutdown forever (docs/DESIGN.md). On EOF the
+// same bounded drain applies — the old sequential loop finished the current
+// call before seeing EOF, too.
+if (pending.Count > 0)
+{
+    var drainTask = Task.WhenAll(pending);
+    var timeoutTask = Task.Delay(TimeSpan.FromSeconds(config.WaitTimeoutSeconds));
+    var completed = await Task.WhenAny(drainTask, timeoutTask).ConfigureAwait(false);
+    if (completed == timeoutTask)
+    {
+        await Console.Error.WriteLineAsync($"LlamaMCP: drain exceeded {config.WaitTimeoutSeconds}s; exiting with work possibly in flight.");
+    }
+}
 
 return 0;

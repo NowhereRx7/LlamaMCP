@@ -1,6 +1,6 @@
 # PLAN — LlamaMCP
 
-Status: **5 open tasks (T3–T7), none picked.** T2 complete: backend response hardening — response-stream cap (`MaxResponseBufferSizeBytes`, default 64 MiB, clamped ≥1) + backend error-body propagation (`Backend error {code}: {body}`, 4 KiB truncation); 11 new unit tests (config clamping/binding + oversized-stream abort + error-body propagation). Last green: build + offline 103/103 (0.18.0). The Status line is a working snapshot, not a Process gate — update it when the queue state changes.
+Status: **4 open tasks (T4–T7), none picked.** T3 complete: developer experience — graceful shutdown (drain-not-cancel on Ctrl+C/SIGINT/process-termination, bounded by `WaitTimeoutSeconds`, exit 0) + config-validation contract recorded (clamp, never reject); 2 new unit tests pin the drain-not-cancel semantic contract. Last green: build + offline 105/105 (0.19.0). The Status line is a working snapshot, not a Process gate — update it when the queue state changes.
 - Offline (default, no backend needed): `dotnet test LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category!=Live"`
 - Live (needs reachable llama-server): `dotnet test LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category=Live"` — takes ~3.5 min; the backend is slow to answer, **not hung** when it looks idle.
 
@@ -33,7 +33,7 @@ Re-read checkpoints for this section live in `.roo\rules\plan.md` (task start, p
 
 - [x] **[T1] Test-suite refactor: split E2EProtocolTests by concern**
 - [x] **[T2] Robustness: SSE parser hardening + slot attribution under concurrency**
-- [-] **[T3] Developer experience: graceful shutdown + config validation**
+- [x] **[T3] Developer experience: graceful shutdown + config validation**
 - [ ] **[T4] Observability: structured logging and request tracing**
 - [ ] **[T5] Security: input sanitization and resource limits**
 - [ ] **[T6] MCP client config generation (`gen_mcp`)**
@@ -71,11 +71,11 @@ Verified against current code: `LlamaClient.StreamChatCompletionAsync` already d
 
 Verified against current code: `Program.cs` drains in-flight handlers on EOF, but there is no operator-facing shutdown path (no SIGINT/SIGTERM handling beyond process exit), and `ServerConfig`'s constructor silently clamps `WaitTimeoutSeconds`/`MaxJobs` below 1 (DESIGN.md records clamping as the convention — a spec change, so record the rationale in DESIGN.md, not by improvising).
 
-- [ ] Decide the shutdown contract (drain vs cancel in-flight jobs on signal; timeout behavior) and record it in DESIGN.md.
-- [ ] Implement the chosen shutdown path in `Program.cs` (signal handling, bounded drain, clean exit code).
-- [ ] Decide clamp-vs-reject for invalid config values; if the contract changes, update DESIGN.md and `ServerConfig`.
-- [ ] Tests: shutdown behavior; config edge cases.
-- [ ] Docs: README (shutdown behavior, config constraints).
+- [x] Decide the shutdown contract (drain vs cancel in-flight jobs on signal; timeout behavior) and record it in DESIGN.md.
+- [x] Implement the chosen shutdown path in `Program.cs` (signal handling, bounded drain, clean exit code).
+- [x] Decide clamp-vs-reject for invalid config values; if the contract changes, update DESIGN.md and `ServerConfig`.
+- [x] Tests: shutdown behavior; config edge cases.
+- [x] Docs: README (shutdown behavior, config constraints).
 
 ### [T4] Observability: structured logging and request tracing
 

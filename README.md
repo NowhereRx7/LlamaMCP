@@ -57,6 +57,8 @@ Sample `appsettings.json` (shipped in `LlamaMCP\appsettings.json` and copied nex
 
 To point at a remote host, just edit `BaseUrl`/`Model` — e.g. `"BaseUrl": "http://my-server:8080"`, `"Model": "deepseek-v4.1-flash"`.
 
+**Config validation is clamp, never reject.** Numeric settings below their floor (`WaitTimeoutSeconds`/`MaxJobs` < 1, or a sub-1 `MaxResponseBufferSizeBytes`) are silently clamped to a sane value rather than failing startup — a stdio bridge's config surface must not hard-fail on a typo'd integer. The clamping is total: every numeric setting has a documented floor/fallback, so no value can wedge the server.
+
 ### Custom config path
 
 Pass a config file on the command line instead of using the default:
@@ -131,6 +133,12 @@ Reports on a job started with `start`. Every payload is JSON text carrying `stat
 ### `cancel`
 
 Cancels through each job's cancellation token: with `job_id` cancels that one job (unknown id → `isError`, mirroring `result`); with no arguments cancels every in-flight job. Returns `{"status": "cancelled", "job_ids": [...]}`; any waiting `result(wait=true)` unblocks immediately, and a repeat cancel of an already-settled job is an idempotent success. With nothing in flight, responds with an `isError` message (*"No generation is currently in flight to cancel."*).
+
+## Shutdown
+
+LlamaMCP shuts down gracefully: when its stdin closes (the MCP client disconnects) or the operator signals it (Ctrl+C / SIGINT, or process termination), the process **drains** in-flight work rather than cancelling it. In-flight request handlers and background generations keep running and the process exits once they settle, bounded by `WaitTimeoutSeconds` so a hung backend cannot wedge shutdown forever. The exit code is `0` on both a clean drain and a bound expiry — the shutdown itself succeeded; any abandoned work was abandoned by operator choice, not failed.
+
+This is the deliberate contract: cancelling a job is the *client's* job (via the `cancel` tool or by closing stdin), not the server's. The server never force-cancels jobs behind the operator's back — see [docs/DESIGN.md](docs/DESIGN.md) for the full rationale.
 
 ## Development
 
