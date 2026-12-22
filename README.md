@@ -21,6 +21,7 @@ It uses **no third-party NuGet packages** — just the BCL (`System.Text.Json`, 
 - **Graceful degradation** — offline/503 health gate means the local agent is never blocked waiting on a dead remote.
 - **Progress visibility** — `status.log` + MCP progress notifications during long generations, including elapsed time (`mm:ss`) and live generation speed (`R.R tok/s`), correct under multi-slot `--parallel` backends.
 - **Request tracing** — every JSON-RPC request produces one timestamped `key=value` line on stderr correlating the request id with the tool and job it touched (`req_id`/`tool`/`job_id`/`result`), so a stuck call is traceable back to its job. Trace lines never touch stdout.
+- **Input bounds** — request lines are capped (`MaxRequestLineBytes`, default 16 MiB; an over-cap line is rejected with server-defined code `-32000`) and `start`'s `prompt`/`context` arguments are capped at 8 MiB each (an over-cap argument is an `isError` result, checked before admission) — cheap resource protection for the parse surface, never firing in normal use.
 - **SSE streaming** — token-by-token assembly of the remote reply.
 
 ## Requirements
@@ -42,7 +43,8 @@ Sample `appsettings.json` (shipped in `LlamaMCP\appsettings.json` and copied nex
   "ToolDescription": "Delegate a complex or time-consuming prompt to a secondary LLM server. Runs asynchronously in the background.",
   "WaitTimeoutSeconds": 900,
   "MaxJobs": 1,
-  "MaxResponseBufferSizeBytes": 67108864
+  "MaxResponseBufferSizeBytes": 67108864,
+  "MaxRequestLineBytes": 16777216
 }
 ```
 
@@ -55,6 +57,7 @@ Sample `appsettings.json` (shipped in `LlamaMCP\appsettings.json` and copied nex
 | `WaitTimeoutSeconds` | `900` | Maximum seconds `result(wait=true)` blocks waiting for the in-flight job. Clamped to a minimum of `1`. |
 | `MaxJobs` | `1` | Maximum number of concurrent (non-terminal) generations admitted at once. A `start` at capacity is rejected (never queued). Clamped to a minimum of `1`. |
 | `MaxResponseBufferSizeBytes` | `67108864` (64 MiB) | Byte bound on the backend completion response stream. A stream exceeding the bound aborts the generation (the job settles `failed` with the bound named in the error). Clamped: values below 1 fall back to the 64 MiB default. |
+| `MaxRequestLineBytes` | `16777216` (16 MiB) | Byte bound on a single inbound request line. An over-cap line is rejected with JSON-RPC code `-32000` before parsing. Clamped: values below 1 fall back to the 16 MiB default. |
 
 To point at a remote host, just edit `BaseUrl`/`Model` — e.g. `"BaseUrl": "http://my-server:8080"`, `"Model": "deepseek-v4.1-flash"`.
 

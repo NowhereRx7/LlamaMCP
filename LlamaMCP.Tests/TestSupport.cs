@@ -107,8 +107,9 @@ internal static class TestSupport
         string logPath = "test-status.log",
         int waitTimeoutSeconds = ServerConfig.DefaultWaitTimeoutSeconds,
         int maxJobs = ServerConfig.DefaultMaxJobs,
-        long maxResponseBufferSizeBytes = ServerConfig.DefaultMaxResponseBufferSizeBytes) =>
-        new(baseUrl, model, logPath, waitTimeoutSeconds: waitTimeoutSeconds, maxJobs: maxJobs, maxResponseBufferSizeBytes: maxResponseBufferSizeBytes);
+        long maxResponseBufferSizeBytes = ServerConfig.DefaultMaxResponseBufferSizeBytes,
+        long maxRequestLineBytes = ServerConfig.DefaultMaxRequestLineBytes) =>
+        new(baseUrl, model, logPath, waitTimeoutSeconds: waitTimeoutSeconds, maxJobs: maxJobs, maxResponseBufferSizeBytes: maxResponseBufferSizeBytes, maxRequestLineBytes: maxRequestLineBytes);
 
     /// <summary>Parses the JSON payload carried by a tool-call result content text.</summary>
     internal static JsonObject ResultPayload(JsonObject responseLine) =>

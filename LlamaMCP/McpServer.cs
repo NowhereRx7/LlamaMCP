@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -52,6 +53,14 @@ public sealed class McpServer : IDisposable
     /// <summary>Tool error text when <c>cancel</c> is called with nothing non-terminal to cancel.</summary>
     public const string NoInFlightMessage = "No generation is currently in flight to cancel.";
 
+    /// <summary>
+    /// UTF-8 byte cap on the <c>start</c> tool's <c>prompt</c> and <c>context</c>
+    /// arguments (docs/DESIGN.md § Security & input bounds). Checked before admission,
+    /// so an over-cap start never consumes a job slot or touches the backend. A hostile
+    /// prompt has no legitimate 8-MiB use case, so these are consts, not config knobs.
+    /// </summary>
+    public const int MaxArgumentBytes = 8 * 1024 * 1024;
+
     private static readonly TimeSpan DefaultSlotsPollInterval = TimeSpan.FromSeconds(3);
     private const int DefaultMaxTokens = 2048;
 
@@ -105,6 +114,16 @@ public sealed class McpServer : IDisposable
         line = line.TrimStart('\uFEFF');
         if (string.IsNullOrWhiteSpace(line))
         {
+            return;
+        }
+
+        // Resource bound on the parse surface (docs/DESIGN.md § Security & input
+        // bounds): a runaway client cannot make JsonNode.Parse allocate without limit.
+        // Measured in UTF-8 bytes — the wire shape — and dropped before parsing.
+        var lineBytes = Encoding.UTF8.GetByteCount(line);
+        if (lineBytes > _config.MaxRequestLineBytes)
+        {
+            await WriteAsync(JsonRpc.ErrorResponse(null, -32000, $"Request line exceeds the {FormatBytes(_config.MaxRequestLineBytes)} limit.")).ConfigureAwait(false);
             return;
         }
 
@@ -239,6 +258,16 @@ public sealed class McpServer : IDisposable
         {
             _tracer.Trace("tools/call", requestId, tool: StartToolName, isError: true);
             await WriteAsync(JsonRpc.ToolResult(id, "Missing required argument 'prompt'.", isError: true)).ConfigureAwait(false);
+            return;
+        }
+
+        // Argument bounds (docs/DESIGN.md § Security & input bounds): checked before
+        // admission so an over-cap start never consumes a job slot or touches the backend.
+        var argumentError = ValidateArgumentBounds(prompt, p?["arguments"]?["context"]?.GetValue<string>());
+        if (argumentError is not null)
+        {
+            _tracer.Trace("tools/call", requestId, tool: StartToolName, isError: true);
+            await WriteAsync(JsonRpc.ToolResult(id, argumentError, isError: true)).ConfigureAwait(false);
             return;
         }
 
@@ -422,6 +451,36 @@ public sealed class McpServer : IDisposable
     /// running/unknown/failed.
     /// </summary>
     internal string? GetJobOutput(string jobId) => _registry.Find(jobId)?.Output;
+
+    /// <summary>
+    /// Enforces the <see cref="MaxArgumentBytes"/> cap on the <c>start</c> tool's
+    /// string arguments. Returns the <c>isError</c> tool text when an argument is over
+    /// the cap, or null when all arguments are within bounds.
+    /// </summary>
+    private static string? ValidateArgumentBounds(string prompt, string? context)
+    {
+        var limit = FormatBytes(MaxArgumentBytes);
+        var promptBytes = Encoding.UTF8.GetByteCount(prompt);
+        if (promptBytes > MaxArgumentBytes)
+        {
+            return $"Argument 'prompt' exceeds the {limit} limit ({FormatBytes(promptBytes)} bytes).";
+        }
+
+        if (context is not null)
+        {
+            var contextBytes = Encoding.UTF8.GetByteCount(context);
+            if (contextBytes > MaxArgumentBytes)
+            {
+                return $"Argument 'context' exceeds the {limit} limit ({FormatBytes(contextBytes)} bytes).";
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Renders a byte count for error text: "16 MiB" / "8 MiB" / "1024 bytes".</summary>
+    private static string FormatBytes(long bytes) =>
+        bytes >= 1024 * 1024 ? $"{bytes / (1024 * 1024)} MiB" : $"{bytes} bytes";
 
     private async Task WriteAsync(JsonNode message) => await WriteAsync(message.ToJsonString()).ConfigureAwait(false);
 

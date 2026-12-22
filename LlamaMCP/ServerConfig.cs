@@ -33,7 +33,17 @@ public sealed class ServerConfig
     /// </summary>
     public const long DefaultMaxResponseBufferSizeBytes = 64L * 1024 * 1024;
 
-    public ServerConfig(string baseUrl, string model, string logPath, string? toolDescription = null, int waitTimeoutSeconds = DefaultWaitTimeoutSeconds, int maxJobs = DefaultMaxJobs, long maxResponseBufferSizeBytes = DefaultMaxResponseBufferSizeBytes)
+    /// <summary>
+    /// Default bound on a single inbound request line (UTF-8 bytes). The line cap is
+    /// resource protection for the parse surface (docs/DESIGN.md § Security & input
+    /// bounds): a runaway client cannot make <c>JsonNode.Parse</c> allocate without
+    /// limit. 16 MiB covers a >10M-character prompt with envelope overhead; it fires
+    /// only on a truly runaway client. Values below 1 fall back to this default
+    /// (clamp convention).
+    /// </summary>
+    public const long DefaultMaxRequestLineBytes = 16L * 1024 * 1024;
+
+    public ServerConfig(string baseUrl, string model, string logPath, string? toolDescription = null, int waitTimeoutSeconds = DefaultWaitTimeoutSeconds, int maxJobs = DefaultMaxJobs, long maxResponseBufferSizeBytes = DefaultMaxResponseBufferSizeBytes, long maxRequestLineBytes = DefaultMaxRequestLineBytes)
     {
         BaseUrl = baseUrl.TrimEnd('/');
         Model = model;
@@ -42,6 +52,7 @@ public sealed class ServerConfig
         WaitTimeoutSeconds = waitTimeoutSeconds < 1 ? 1 : waitTimeoutSeconds;
         MaxJobs = maxJobs < 1 ? 1 : maxJobs;
         MaxResponseBufferSizeBytes = maxResponseBufferSizeBytes < 1 ? DefaultMaxResponseBufferSizeBytes : maxResponseBufferSizeBytes;
+        MaxRequestLineBytes = maxRequestLineBytes < 1 ? DefaultMaxRequestLineBytes : maxRequestLineBytes;
     }
 
     /// <summary>Root URL of the llama-server / OpenAI-compatible API (no trailing slash).</summary>
@@ -75,6 +86,13 @@ public sealed class ServerConfig
     /// abort every completion, so it is treated as "not configured" rather than an error.
     /// </summary>
     public long MaxResponseBufferSizeBytes { get; }
+
+    /// <summary>
+    /// Byte bound on a single inbound request line. Values below 1 fall back to the
+    /// 16 MiB default (clamped in the constructor) — a zero/negative bound would drop
+    /// every request, so it is treated as "not configured" rather than an error.
+    /// </summary>
+    public long MaxRequestLineBytes { get; }
 
     /// <summary>Default configuration file location: <c>appsettings.json</c> beside the executable.</summary>
     public static string DefaultConfigPath => Path.Combine(AppContext.BaseDirectory, "appsettings.json");
@@ -139,7 +157,8 @@ public sealed class ServerConfig
             Pick(file.ToolDescription, DefaultToolDescription),
             file.WaitTimeoutSeconds ?? DefaultWaitTimeoutSeconds,
             file.MaxJobs ?? DefaultMaxJobs,
-            file.MaxResponseBufferSizeBytes ?? DefaultMaxResponseBufferSizeBytes);
+            file.MaxResponseBufferSizeBytes ?? DefaultMaxResponseBufferSizeBytes,
+            file.MaxRequestLineBytes ?? DefaultMaxRequestLineBytes);
     }
 
     private sealed class ConfigFile
@@ -151,6 +170,7 @@ public sealed class ServerConfig
         public int? WaitTimeoutSeconds { get; set; }
         public int? MaxJobs { get; set; }
         public long? MaxResponseBufferSizeBytes { get; set; }
+        public long? MaxRequestLineBytes { get; set; }
     }
 
     private static ConfigFile ReadFile(string path)

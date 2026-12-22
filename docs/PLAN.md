@@ -1,6 +1,6 @@
 # PLAN — LlamaMCP
 
-Status: **3 open tasks (T5–T7); T5 in progress.** T4 done (observability shipped in 0.20.0; offline 111/111). The Status line is a working snapshot, not a Process gate — update it when the queue state changes.
+Status: **2 open tasks (T6–T7); T5 complete.** T5: input bounds shipped in 0.21.0 (line cap → -32000, prompt/context caps → isError); offline 118/118. The Status line is a working snapshot, not a Process gate — update it when the queue state changes.
 - Offline (default, no backend needed): `dotnet test LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category!=Live"`
 - Live (needs reachable llama-server): `dotnet test LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category=Live"` — takes ~3.5 min; the backend is slow to answer, **not hung** when it looks idle.
 
@@ -35,7 +35,7 @@ Re-read checkpoints for this section live in `.roo\rules\plan.md` (task start, p
 - [x] **[T2] Robustness: SSE parser hardening + slot attribution under concurrency**
 - [x] **[T3] Developer experience: graceful shutdown + config validation**
 - [x] **[T4] Observability: structured logging and request tracing**
-- [-] **[T5] Security: input sanitization and resource limits**
+- [x] **[T5] Security: input sanitization and resource limits**
 - [ ] **[T6] MCP client config generation (`gen_mcp`)**
 - [ ] **[T7] MCP client config editing (`add_mcp` / `remove_mcp`)** — unscoped placeholder; design decisions live in the task
 - [x] **[T8] Spec conformance: progress notifications + protocol version negotiation**
@@ -89,9 +89,9 @@ Current feedback surface is deliberate (DESIGN.md § Progress & feedback reporti
 
 Threat model reality check: the client is a trusted local coding agent over stdio; the untrusted edge is the *backend* response (T2 covers it). `McpServer.HandleLineAsync` parses each line unbounded, and `start` accepts unbounded `prompt`/`context` strings — a bound is cheap and total, but rate limiting a single local client earns little.
 
-- [ ] Decide the actual threat model in DESIGN.md (trusted local client vs hostile input); scope the task accordingly.
-- [ ] If bounds are adopted: cap request line size and `prompt`/`context` length with standard JSON-RPC error codes; tests for rejection.
-- [ ] Docs: security model in DESIGN.md.
+- [x] Decide the actual threat model in DESIGN.md (trusted local client vs hostile input); scope the task accordingly.
+- [x] If bounds are adopted: cap request line size and `prompt`/`context` length with standard JSON-RPC error codes; tests for rejection.
+- [x] Docs: security model in DESIGN.md.
 
 ### [T6] MCP client config generation (`gen_mcp`)
 

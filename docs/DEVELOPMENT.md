@@ -21,7 +21,7 @@ The published executable is `publish\LlamaMCP.exe`. Publish-adjacent outputs (`p
 
 ## Test suite
 
-xUnit 2.9.3 + Microsoft.NET.Test.Sdk 17.14.1 (test-only); the app itself keeps zero third-party runtime dependencies (BCL only — see `DESIGN.md`). Tests split by concern: `ProtocolSurfaceTests.cs` (JSON-RPC/MCP protocol surface), `JobLifecycleTests.cs` (start/result/cancel async contract + /slots telemetry), `ObservabilityTests.cs` (request tracer: stderr trace lines, stdout purity), `LiveServerTests.cs` (against a real backend). Tests split by `[Trait("Category", ...)]`:
+xUnit 2.9.3 + Microsoft.NET.Test.Sdk 17.14.1 (test-only); the app itself keeps zero third-party runtime dependencies (BCL only — see `DESIGN.md`). Tests split by concern: `ProtocolSurfaceTests.cs` (JSON-RPC/MCP protocol surface), `JobLifecycleTests.cs` (start/result/cancel async contract + /slots telemetry), `ObservabilityTests.cs` (request tracer: stderr trace lines, stdout purity), `InputBoundsTests.cs` (request-line and argument bounds), `LiveServerTests.cs` (against a real backend). Tests split by `[Trait("Category", ...)]`:
 
 - **Unit** (offline, deterministic — no backend needed):
 
@@ -62,6 +62,7 @@ Live-backend constraints (see `DESIGN.md` § Testing strategy): keep Live payloa
 | `LlamaMCP.Tests\ShutdownTests.cs` | Offline tests pinning the drain-not-cancel shutdown contract: an in-flight job settles on its own terms (no force-cancel) and a blocking result wait unblocks on job settlement. |
 | `LlamaMCP.Tests\SlotsTrackerTests.cs` | Slot attribution/telemetry tests. |
 | `LlamaMCP.Tests\ObservabilityTests.cs` | Offline tests for the structured request tracer: request-id↔job-id correlation lines on stderr, stdout purity. |
+| `LlamaMCP.Tests\InputBoundsTests.cs` | Offline tests for the input bounds: over-cap request line → `-32000`, over-cap `prompt`/`context` → `isError` tool result without admitting a job. |
 
 ## Protocol details
 
@@ -70,5 +71,6 @@ Live-backend constraints (see `DESIGN.md` § Testing strategy): keep Live payloa
 - `notifications/progress` follow the MCP spec shape: `progress` increases per notification; `total` is included only when the client supplied an explicit `max_tokens` (the only true completion bound), otherwise the key is omitted — never a hardcoded 0.
 - Request tracing (stderr, one line per request): `[ISO-8601 timestamp] request: method=... req_id=...` for non-tool methods; tool calls append `tool=... job_id=... result=ok|error`. Absent values render as `-`; the request id uses its wire shape so log lines and response envelopes never diverge. Trace lines never touch stdout.
 - Supports `initialize`, `notifications/initialized`, `tools/list`, `tools/call`; unknown methods get `-32601`.
+- Input bounds (resource protection, `DESIGN.md` § Security & input bounds): request lines are capped at `MaxRequestLineBytes` (config, default 16 MiB) — an over-cap line gets server-defined code `-32000`; `start`'s `prompt`/`context` are capped at `McpServer.MaxArgumentBytes` (8 MiB, const) — an over-cap argument is an `isError` tool result, checked before admission.
 - A startup banner is written to stderr (never pollutes the stdio JSON channel).
 - LLM-friendly MCP spec index: `https://modelcontextprotocol.io/llms.txt` — fetch it (e.g. via curl) to discover protocol/extension pages before exploring; extensions (e.g. MCP Tasks) are opt-in and client-support-dependent — see `DESIGN.md` § Async job model for why LlamaMCP implements its own start/result/cancel job trio instead.
