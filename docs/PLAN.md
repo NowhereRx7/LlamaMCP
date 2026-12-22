@@ -1,6 +1,6 @@
 # PLAN — LlamaMCP
 
-Status: **4 open tasks (T4–T7); T4 in progress.** T4: observability — request-id↔job-id correlation adopted (BCL-only stderr tracer, one line per request); 6 new offline tests pin the trace shape + stdout purity. Last green: build + offline 111/111 (0.20.0). The Status line is a working snapshot, not a Process gate — update it when the queue state changes.
+Status: **3 open tasks (T5–T7); T5 in progress.** T4 done (observability shipped in 0.20.0; offline 111/111). The Status line is a working snapshot, not a Process gate — update it when the queue state changes.
 - Offline (default, no backend needed): `dotnet test LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category!=Live"`
 - Live (needs reachable llama-server): `dotnet test LlamaMCP.Tests\LlamaMCP.Tests.csproj --filter "Category=Live"` — takes ~3.5 min; the backend is slow to answer, **not hung** when it looks idle.
 
@@ -35,7 +35,7 @@ Re-read checkpoints for this section live in `.roo\rules\plan.md` (task start, p
 - [x] **[T2] Robustness: SSE parser hardening + slot attribution under concurrency**
 - [x] **[T3] Developer experience: graceful shutdown + config validation**
 - [x] **[T4] Observability: structured logging and request tracing**
-- [ ] **[T5] Security: input sanitization and resource limits**
+- [-] **[T5] Security: input sanitization and resource limits**
 - [ ] **[T6] MCP client config generation (`gen_mcp`)**
 - [ ] **[T7] MCP client config editing (`add_mcp` / `remove_mcp`)** — unscoped placeholder; design decisions live in the task
 - [x] **[T8] Spec conformance: progress notifications + protocol version negotiation**
