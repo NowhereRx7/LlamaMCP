@@ -122,6 +122,32 @@ Known config locations (user-profile-relative, not hardcoded; verify JSON shape 
 - Cline: two global locations depending on install — VS Code extension: `%APPDATA%\Code\User\globalStorage\saoudrizwan.claude-dev\settings\cline_mcp_settings.json` (unverified by user); CLI/standalone: `%USERPROFILE%\.cline\data\settings\cline_mcp_settings.json` (confirmed by user; `CLINE_MCP_SETTINGS_PATH` env var overrides). T7 must decide which (or both) to target.
 - Roo (extension `rooveterinaryinc.roo-cline`): global MCPs at `%APPDATA%\Code\User\globalStorage\rooveterinaryinc.roo-cline\settings\mcp_settings.json` (provided by user; older versions used `cline_mcp_settings.json`). Roo also splits config across `~/.roo` (global rules/skills) and project-root files (workspace overrides) — per-project scope undecided (see open design questions). Project appears inactive but may still have users.
 
+**Research findings (2024):**
+- **Cline CLI config**: `~/.cline/data/settings/cline_mcp_settings.json` is the CLI location (confirmed). `CLINE_MCP_SETTINGS_PATH` env var override exists per Cline docs.
+- **Cline extension config**: VS Code globalStorage path is confirmed for extension installs.
+- **Zoo Code**: Uses `.roo/mcp.json` at project level (same as Roo Code). Global config at `mcp_settings.json` in globalStorage.
+- **Roo Code**: Uses `.roo/mcp.json` at project level. Global config at `mcp_settings.json` in globalStorage. Project appears inactive but may still have users.
+- **All three clients**: Use the same JSON shape with `mcpServers` object containing named server configurations.
+
+**Decision points to resolve during T7 scoping:**
+1. **Cline target scope**: Target only CLI path (simpler), or support both via detection + `CLINE_MCP_SETTINGS_PATH` env var?
+2. **Project-level config**: Should `add_mcp` support project-level injection for Zoo/Roo (`.roo/mcp.json`) and Cline's project config? Proposal: explicit `=<config path>` suffix lets user target any file.
+3. **Idempotency**: Should `add_mcp` fail on existing server, or merge/update? Should `remove_mcp` be idempotent (succeed on non-existent)?
+4. **Backup/rollback**: Create backup before modifying? What's the rollback strategy?
+
+Sub-tasks:
+- [ ] Audit Cline configuration and MCP file locations with user confirmation on the two scopes (globalStorage vs CLI), then decide which target(s) for T7.
+- [ ] Implement argument parsing in `Program.cs` to handle `--add_mcp` / `--remove_mcp` flags, resolve client names case-insensitively, and wire to the add/remove logic.
+- [ ] Build and verify argument handling works as expected.
+- [ ] Implement config file path resolution for each client (Zoo, Cline, Roo) with OS-specific paths (Windows `%APPDATA%`, macOS `~/Library/Application Support`).
+- [ ] Implement JSON config file reading/writing with backup before modification.
+- [ ] Implement `add_mcp` logic: create/update server entry in target config file.
+- [ ] Implement `remove_mcp` logic: delete server entry from target config file.
+- [ ] Add unit tests for config file manipulation (add, remove, backup, idempotency).
+- [ ] Add integration tests with real MCP client config files.
+- [ ] Update README with usage examples for `add_mcp`/`remove_mcp`.
+- [ ] Update `docs/DESIGN.md` with design decisions (backup strategy, idempotency, per-project config support).
+
 ### [T8] Spec conformance: progress notifications + protocol version negotiation
 
 Verified against the official spec (modelcontextprotocol.io, 2025-06-18 era) during the design-soundness audit. The core design is sound — stdio transport rules (newline-delimited, no embedded newlines, stderr for logs, stdout purity), the two error mechanisms (protocol errors as JSON-RPC errors; tool-execution errors as `isError` tool results), and the shutdown sequence (client closes stdin → server exits; our EOF drain matches) all conform. Findings:
